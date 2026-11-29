@@ -65,6 +65,7 @@ public final class App extends Application {
                 if (w != null) w.dreaming(dreaming);
             }
         }, dreams);
+        deskPhone();
         // Boards (0.12.0): the old list of every board gave way to one full-feature board per shape. Automatic (0.12.0 to
         // 0.13.0) is now found once and kept (boardChoice), so a tablet on it keeps the board it had; a shape picked is kept.
         if (prefs.getInt("board_scheme", 0) < 3) {
@@ -398,6 +399,59 @@ public final class App extends Application {
         if (w != null) w.take(on);
     }
 
+    /** A desk phone's own call is on (deskPhone): the wake word leaves the microphone alone. */
+    private volatile boolean phoneBusy;
+    private long phoneHookAt;
+    private boolean phoneExtrasLogged;
+
+    /**
+     * Grandstream's desk phones (GXV3275 and its kin) say when their receiver is lifted or put down (HOOKEVENT) and
+     * which way their voice goes (audioroute: handset, speaker, headset, off). From the hook the phone is in use until
+     * its route is off again; a hook with no route after it within five seconds lets go by itself. Other tablets never
+     * send these, so nothing changes there.
+     */
+    private void deskPhone() {
+        final String hook = "com.base.module.phone.HOOKEVENT", route = "com.base.panel.audioroute";
+        android.content.IntentFilter f = new android.content.IntentFilter(hook);
+        f.addAction(route);
+        registerReceiver(new android.content.BroadcastReceiver() {
+            public void onReceive(android.content.Context c, android.content.Intent i) {
+                android.os.Bundle x = i.getExtras();
+                if (!phoneExtrasLogged && x != null) {
+                    phoneExtrasLogged = true;
+                    StringBuilder b = new StringBuilder();
+                    for (String k : x.keySet()) b.append(' ').append(k).append('=').append(x.get(k));
+                    log("phone: " + i.getAction() + b);
+                }
+                if (hook.equals(i.getAction())) {
+                    final long at = phoneHookAt = android.os.SystemClock.uptimeMillis();
+                    phoneBusy(true);
+                    main.postDelayed(new Runnable() {
+                        public void run() {
+                            if (phoneHookAt == at) phoneBusy(false); // no route said since: nothing uses the phone
+                        }
+                    }, 5000);
+                } else {
+                    String r = x == null ? null : x.getString("route");
+                    if (r == null && x != null) {
+                        for (String k : x.keySet()) if (x.get(k) instanceof String) r = (String) x.get(k);
+                    }
+                    if (r == null) return;
+                    phoneHookAt = 0;
+                    phoneBusy(!r.trim().equalsIgnoreCase("off"));
+                }
+            }
+        }, f);
+    }
+
+    private void phoneBusy(boolean on) {
+        if (phoneBusy == on) return;
+        phoneBusy = on;
+        log(on ? "phone: in use; the wake word lets go of the microphone" : "phone: done; the wake word may listen again");
+        WakeListener w = wake;
+        if (w != null) w.phone(on);
+    }
+
     /** The wake word's recording, for the video's sound to share; null without a microphone. */
     WakeListener wakeListener() { return wake; }
 
@@ -476,6 +530,7 @@ public final class App extends Application {
             final WakeListener w = new WakeListener(this, made.device, made.screenSettings, assist);
             w.visible(visible);
             w.dreaming(dreaming);
+            w.phone(phoneBusy);
             wake = w;
             made.onWakeChanged = new Runnable() {
                 public void run() {

@@ -21,6 +21,13 @@ final class VideoEncoder {
     static final String AVC = "video/avc";
     static final int FPS = 15;
     private static final int FLEXIBLE = 0x7F420888, SEMI_PLANAR = 21, PLANAR = 19;
+    /** Other names for the same two layouts: packed semi-planar (39), TI's (0x7F000100), Qualcomm's (0x7FA30C00, its
+     *  colour plane on a 2048-byte boundary), packed planar (20). */
+    private static final int PACKED_SEMI = 39, TI_SEMI = 0x7F000100, QCOM_SEMI = 0x7FA30C00, PACKED_PLANAR = 20;
+    /** The encoder and the layout this tablet uses, found once; `none` says why there is none. */
+    private static String chosenName, none;
+    private static int chosenFormat;
+    private static boolean probed;
 
     final int width, height;
     private final App app;
@@ -42,31 +49,9 @@ final class VideoEncoder {
         this.rtsp = rtsp;
         this.width = width;
         this.height = height;
-        String name = null;
-        int chosenFormat = 0;
-        // The first hardware encoder for H.264 (Android's own software one, OMX.google, only when there is none).
-        for (int pass = 0; pass < 2 && name == null; pass++) {
-            for (int i = 0; i < MediaCodecList.getCodecCount() && name == null; i++) {
-                MediaCodecInfo info = MediaCodecList.getCodecInfoAt(i);
-                if (!info.isEncoder()) continue;
-                boolean soft = info.getName().startsWith("OMX.google.") || info.getName().startsWith("c2.android.");
-                if (pass == 0 && soft) continue;
-                for (String t : info.getSupportedTypes()) {
-                    if (!t.equalsIgnoreCase(AVC)) continue;
-                    int f;
-                    try {
-                        f = pickFormat(info.getCapabilitiesForType(AVC).colorFormats);
-                    } catch (Exception e) {
-                        continue; // an encoder that can't say what it takes
-                    }
-                    if (f != 0) {
-                        name = info.getName();
-                        chosenFormat = f;
-                    }
-                }
-            }
-        }
-        if (name == null) throw new IllegalStateException("no H.264 encoder takes the camera's frames");
+        String why = unavailable(app);
+        if (why != null) throw new IllegalStateException(why);
+        String name = chosenName;
         colorFormat = chosenFormat;
         MediaCodec c = MediaCodec.createByCodecName(name);
         try {
@@ -86,15 +71,69 @@ final class VideoEncoder {
         drainer.start();
     }
 
+    /**
+     * Null when this tablet has an H.264 encoder that takes the camera's frames, otherwise why not (found once: a tablet
+     * without one never gets one, so the video is refused at once rather than started for nothing).
+     */
+    static synchronized String unavailable(App app) {
+        if (probed) return none;
+        probed = true;
+        StringBuilder offered = new StringBuilder();
+        // The first hardware encoder for H.264 (Android's own software one, OMX.google, only when there is none).
+        for (int pass = 0; pass < 2 && chosenName == null; pass++) {
+            for (int i = 0; i < MediaCodecList.getCodecCount() && chosenName == null; i++) {
+                MediaCodecInfo info = MediaCodecList.getCodecInfoAt(i);
+                if (!info.isEncoder()) continue;
+                boolean soft = info.getName().startsWith("OMX.google.") || info.getName().startsWith("c2.android.");
+                if (pass == 0 && soft) continue;
+                for (String t : info.getSupportedTypes()) {
+                    if (!t.equalsIgnoreCase(AVC)) continue;
+                    int[] formats;
+                    try {
+                        formats = info.getCapabilitiesForType(AVC).colorFormats;
+                    } catch (Exception e) {
+                        if (pass == 0 || soft) offered.append(" ").append(info.getName()).append(" [").append(e).append("]");
+                        continue; // an encoder that can't say what it takes
+                    }
+                    if (pass == 0 || soft) offered.append(" ").append(info.getName()).append(" ").append(list(formats));
+                    int f = pickFormat(formats);
+                    if (f != 0) {
+                        chosenName = info.getName();
+                        chosenFormat = f;
+                        break;
+                    }
+                }
+            }
+        }
+        if (chosenName == null) {
+            none = offered.length() == 0 ? "this tablet has no H.264 encoder"
+                    : "no H.264 encoder takes the camera's frames";
+            // What there is, for a report: formats in hex (2130708361 = 0x7F000789 is "a surface only").
+            app.log("video: " + none + (offered.length() > 0 ? "; encoders and their colour formats:" + offered : ""));
+        }
+        return none;
+    }
+
+    private static String list(int[] formats) {
+        StringBuilder b = new StringBuilder("[");
+        for (int i = 0; i < formats.length; i++) b.append(i > 0 ? " " : "").append(Integer.toHexString(formats[i]));
+        return b.append("]").toString();
+    }
+
     private static int pickFormat(int[] formats) {
-        boolean flexible = false, semi = false, planar = false;
+        int semi = 0, planar = 0;
+        boolean flexible = false;
         for (int f : formats) {
             if (f == FLEXIBLE) flexible = true;
-            if (f == SEMI_PLANAR) semi = true;
-            if (f == PLANAR) planar = true;
+            if (semiLayout(f) && (semi == 0 || f == SEMI_PLANAR)) semi = f;
+            if ((f == PLANAR || f == PACKED_PLANAR) && (planar == 0 || f == PLANAR)) planar = f;
         }
         if (Build.VERSION.SDK_INT >= 21 && flexible) return FLEXIBLE;
-        return semi ? SEMI_PLANAR : planar ? PLANAR : 0;
+        return semi != 0 ? semi : planar;
+    }
+
+    private static boolean semiLayout(int f) {
+        return f == SEMI_PLANAR || f == PACKED_SEMI || f == TI_SEMI || f == QCOM_SEMI;
     }
 
     private void configure(MediaCodec c, boolean baseline) {
@@ -129,7 +168,10 @@ final class VideoEncoder {
         try {
             int index = codec.dequeueInputBuffer(0);
             if (index < 0) return;
-            int size = width * height * 3 / 2;
+            int y0 = width * height;
+            // Qualcomm's own layout puts the colour plane on a 2048-byte boundary.
+            int uv = colorFormat == QCOM_SEMI ? (y0 + 2047) & ~2047 : y0;
+            int size = uv + y0 / 2;
             if (Build.VERSION.SDK_INT >= 21 && colorFormat == FLEXIBLE) {
                 android.media.Image img = codec.getInputImage(index);
                 if (img == null) throw new IllegalStateException("no input image");
@@ -137,19 +179,18 @@ final class VideoEncoder {
             } else {
                 ByteBuffer in = Build.VERSION.SDK_INT >= 21 ? codec.getInputBuffer(index) : inputs[index];
                 in.clear();
-                if (colorFormat == SEMI_PLANAR) {
+                if (semiLayout(colorFormat)) {
                     // NV12: NV21 with each colour pair the other way round.
-                    if (planar == null) planar = new byte[size];
-                    int y = width * height;
-                    System.arraycopy(nv21, 0, planar, 0, y);
-                    for (int i = y; i + 1 < size; i += 2) {
-                        planar[i] = nv21[i + 1];
-                        planar[i + 1] = nv21[i];
+                    if (planar == null || planar.length != size) planar = new byte[size];
+                    System.arraycopy(nv21, 0, planar, 0, y0);
+                    for (int i = 0; i + 1 < y0 / 2; i += 2) {
+                        planar[uv + i] = nv21[y0 + i + 1];
+                        planar[uv + i + 1] = nv21[y0 + i];
                     }
                 } else {
                     // I420: all of U, then all of V.
-                    if (planar == null) planar = new byte[size];
-                    int y = width * height, q = y / 4;
+                    if (planar == null || planar.length != size) planar = new byte[size];
+                    int y = y0, q = y / 4;
                     System.arraycopy(nv21, 0, planar, 0, y);
                     for (int i = 0; i < q; i++) {
                         planar[y + i] = nv21[y + 2 * i + 1];

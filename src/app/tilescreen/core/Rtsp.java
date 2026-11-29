@@ -42,6 +42,8 @@ public final class Rtsp {
         void keyFrame();
         /** The current SPS and PPS (without start codes), or null before the encoder made them. */
         byte[][] parameterSets();
+        /** Null when there can be a picture, otherwise why not (the video switched off, or no encoder that fits). */
+        String unavailable();
         /** Whether there is a microphone to send. */
         boolean sound();
         /** The screen's API key as Home Assistant keeps it (base64), or null without one. */
@@ -55,6 +57,8 @@ public final class Rtsp {
     private volatile ServerSocket server;
     private volatile boolean running;
     private volatile boolean anyone, hearing;
+    /** The last refusal logged, so a viewer that keeps knocking fills the log once. */
+    private volatile String lastRefusal;
     /** The clock both tracks count from (System.nanoTime), and where the sound's counter stands against it. */
     private final long base = System.nanoTime();
     private long soundTs, soundAt = -1;
@@ -97,6 +101,15 @@ public final class Rtsp {
             if (server != null) server.close();
         } catch (IOException ignored) {
         }
+        for (Viewer v : viewers) v.close();
+        viewers.clear();
+        update();
+    }
+
+    /** Every viewer goes (the video was switched off); the server stays, and turns newcomers away. */
+    public void dropViewers() {
+        if (viewers.isEmpty()) return;
+        log.log("video: switched off, " + viewers.size() + " viewer(s) let go");
         for (Viewer v : viewers) v.close();
         viewers.clear();
         update();
@@ -221,6 +234,12 @@ public final class Rtsp {
         Thread sender;
         long reportsAt;
 
+        /** "a viewer at 192.168.1.20", for the log: who keeps a camera on can be found. */
+        String who() {
+            java.net.InetAddress a = sock.getInetAddress();
+            return a == null ? "a viewer" : "a viewer at " + a.getHostAddress();
+        }
+
         Viewer(Socket sock) throws IOException {
             this.sock = sock;
             this.out = sock.getOutputStream();
@@ -289,14 +308,20 @@ public final class Rtsp {
             boolean allowed = key != null && expected.equals(header(r, "Authorization"));
             if (key == null && !method.equals("OPTIONS")) log.log("video: refused; the screen has no encryption key yet");
             StringBuilder reply = new StringBuilder("RTSP/1.0 200 OK\r\nCSeq: " + cseq + "\r\n");
-            String body = "";
+            String body = "", why;
             boolean teardown = false, play = false;
             if (!method.equals("OPTIONS") && !allowed) {
                 reply = new StringBuilder("RTSP/1.0 401 Unauthorized\r\nCSeq: " + cseq
                         + "\r\nWWW-Authenticate: Basic realm=\"Tessera\"\r\n");
-                if (key != null && !header(r, "Authorization").isEmpty()) log.log("video: a viewer gave the wrong password");
+                if (key != null && !header(r, "Authorization").isEmpty()) log.log("video: " + who() + " gave the wrong password");
             } else if (method.equals("OPTIONS")) {
                 reply.append("Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN, GET_PARAMETER\r\n");
+            } else if (method.equals("DESCRIBE") && (why = source.unavailable()) != null) {
+                // No picture: say so, rather than start the camera for a viewer who'd wait in vain.
+                reply = new StringBuilder("RTSP/1.0 503 Service Unavailable\r\nCSeq: " + cseq + "\r\n");
+                String line = "video: refused " + who() + ": " + why;
+                if (!line.equals(lastRefusal)) log.log(line + " (said once for as long as it stays so)");
+                lastRefusal = line;
             } else if (method.equals("DESCRIBE")) {
                 body = describe();
                 String base = uri.endsWith("/") ? uri : uri + "/";
@@ -337,7 +362,8 @@ public final class Rtsp {
                 playing = true;
                 source.keyFrame();
                 update();
-                log.log("video: a viewer plays" + (watching() > 1 ? " (" + watching() + " now)" : ""));
+                lastRefusal = null;
+                log.log("video: " + who() + " plays" + (watching() > 1 ? " (" + watching() + " now)" : ""));
             }
             return true;
         }

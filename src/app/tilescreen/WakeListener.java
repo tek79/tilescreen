@@ -26,7 +26,7 @@ final class WakeListener {
     private final WakeWord word;
     private final Object lock = new Object();
 
-    private volatile boolean visible = true, dreaming, live, closed;
+    private volatile boolean visible = true, dreaming, live, closed, phoneBusy;
     private volatile long hiddenAt;
     private volatile int taken;
     private volatile Assist.Sink sink;
@@ -84,6 +84,16 @@ final class WakeListener {
         update();
     }
 
+    /**
+     * A desk phone's own call (Grandstream: its receiver lifted, or its handset, speaker or headset in use): the
+     * microphone is let go at once, before the phone sets up its voice path, and taken again when it's done. Closing
+     * it a moment later, as "another app is in front" did, put a GXV3275's handset call on its speaker microphone.
+     */
+    void phone(boolean busy) {
+        phoneBusy = busy;
+        update();
+    }
+
     void visible(boolean on) {
         // Android stops the app a moment before it says its screensaver started: a second and a half of grace, so the
         // recording doesn't close and open again in between.
@@ -121,7 +131,7 @@ final class WakeListener {
     }
 
     private boolean wanted() {
-        return !closed && settings.assistWakeWord() && settings.microphone() && (visible || dreaming || SystemClock.uptimeMillis() - hiddenAt < 1500) && taken == 0 && device.voiceReady()
+        return !closed && settings.assistWakeWord() && settings.microphone() && (visible || dreaming || SystemClock.uptimeMillis() - hiddenAt < 1500) && taken == 0 && !phoneBusy && device.voiceReady()
                 // a question that opened the microphone itself (Wake word was off) keeps it until it is done
                 && (live || !assist.busy());
     }
@@ -241,6 +251,7 @@ final class WakeListener {
     private String reason() {
         if (!settings.assistWakeWord()) return "Wake word is off";
         if (taken > 0) return "a call or Talk has the microphone";
+        if (phoneBusy) return "the phone is in use";
         if (!visible) return "another app is in front";
         return "Home Assistant isn't connected";
     }

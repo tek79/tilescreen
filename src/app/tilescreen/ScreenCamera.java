@@ -181,6 +181,11 @@ final class ScreenCamera implements android.hardware.Camera.PreviewCallback, Sen
 
             public byte[][] parameterSets() { return encoder != null ? VideoEncoder.parameterSets : null; }
 
+            public String unavailable() {
+                String why = VideoEncoder.unavailable(app);
+                return why == null ? null : "this tablet can't make video (" + why + ")";
+            }
+
             public boolean sound() { return Tessera.hasMicrophone; }
 
             public String key() { return ScreenCamera.this.app.keyText(); }
@@ -434,7 +439,9 @@ final class ScreenCamera implements android.hardware.Camera.PreviewCallback, Sen
                 encoderTurn = turn;
                 encoderField = field;
             } catch (Throwable t) {
-                app.log("video: no encoder (" + t + "); trying again in a minute");
+                // A tablet without a fitting encoder never gets one (said once, with what it offers); anything else
+                // may pass, so again in a minute.
+                if (VideoEncoder.unavailable(app) == null) app.log("video: no encoder (" + t + "); trying again in a minute");
                 encoderRetryAt = now + 60000;
                 return;
             }

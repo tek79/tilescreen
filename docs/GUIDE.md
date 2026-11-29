@@ -8,7 +8,7 @@ It is built for low-memory tablets such as the 5th-gen Fire 7 running LineageOS.
 view and no Home Assistant app inside it: a small native app draws the tiles itself. It should run
 on Android 4.2 and later.
 
-This guide covers version 0.25.2.
+This guide covers version 0.25.6.
 
 ## 1. Install it on the tablet
 
@@ -232,7 +232,7 @@ sends the code. The code goes to Home Assistant as the action's `code` and is wi
 logged or kept. After three wrong codes the keypad locks for 30 seconds, then twice as long after each further one, up
 to 15 minutes. A lock with a code gets the same keypad for Lock, Unlock and Open.
 
-When the alarm counts someone in (pending) or goes off (triggered), the tablet wakes with the keypad open on red and
+When the alarm runs its entry delay (pending: the countdown after a door opens while armed) or goes off (triggered), the tablet wakes with the keypad open on red and
 the time left, so you can disarm at once. No automation is needed. In Tessera's **Events → Alarm** tab you can:
 
 - choose which screens open the keypad by themselves. A tablet that is left out stays quiet, but its tile still opens
@@ -369,6 +369,10 @@ tablet holds the microphone the whole time, so on Android 9 and older:
 - **another app in front gets it**: the wake word rests whenever another app is in front, so an app you open on the
   tablet can record. It listens again when the tiles come back. Android's screensaver doesn't count: the wake word
   listens on under it.
+- **a desk phone's calls come first**: on a Grandstream desk phone (GXV3275 and its kin) the wake word lets go of the
+  microphone the moment the receiver is lifted, and while the phone's handset, speaker or headset is in use, and
+  listens again when the phone is done (the log: *phone: in use …* / *phone: done …*). Letting go a moment later, as
+  for another app in front, put a handset call on the phone's speaker microphone.
 
 On Android 10 and later two apps can record at once and Android gives the sound to the one in front: while the tiles
 are on the glass, an app recording in the background gets silence.
@@ -467,6 +471,15 @@ you open it, and anything Home Assistant does with a camera (a snapshot in an au
     is ticked. Use either.
   - The video needs the tablet's encryption key, which Home Assistant sets when you add the tablet: without one it
     serves nothing.
+  - A tablet whose video encoder can't take the camera's frames (some older or cut-down systems) refuses the video at
+    once (RTSP 503) rather than start the camera for nothing, so the dot rests; pictures, light level and motion still
+    work. The log says so once, with the encoders the tablet has and the colour formats each takes (*video: no H.264
+    encoder takes the camera's frames; encoders and their colour formats: …*), worth sending with a report.
+  - The log names each viewer's address (*video: a viewer at 192.168.1.20 plays*, or *refused a viewer at …*). A dot
+    that stays solid means something keeps watching the video: a dashboard left open on a camera card, Home
+    Assistant's **Preload stream** for that camera (on its settings page), a recorder such as Frigate, or go2rtc's own
+    stream list, or the Tessera add-on itself, which reads a screen's video during a video call. Each reconnects
+    whenever it drops.
   - Encoding takes a fair share of an old tablet's processor. The log says once a minute how it keeps up (*video:* …
     fps).
 - **Another app with the camera:** Android lets one app use a camera at a time. If another app has it, the log says

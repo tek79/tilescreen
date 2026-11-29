@@ -907,6 +907,9 @@ public final class TileView extends View {
     }
 
     private void drawTile(Canvas c, final int index, final Tessera.Tile t, RectF r, Cell cell, float base) {
+        // Every tile starts from left-aligned text, as all its drawing expects: a tile drawn before it that left the
+        // shared paint centred ("…" on a mode bar did, 0.25.5) can't move this one's name and state.
+        text.setTextAlign(Paint.Align.LEFT);
         String bgName = t.background;
         int pastel = Style.pastel(bgName);
         boolean card = !"none".equals(bgName);
@@ -1934,6 +1937,7 @@ public final class TileView extends View {
                 text.setTextAlign(Paint.Align.CENTER);
                 text.setColor(pastel ? Style.DARK_TEXT : Style.TEXT);
                 c.drawText("…", seg.centerX(), seg.centerY() + fs * 0.3f, text);
+                text.setTextAlign(Paint.Align.LEFT);
                 h.tap = new Runnable() {
                     public void run() { openCard(t); }
                 };
