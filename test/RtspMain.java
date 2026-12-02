@@ -36,6 +36,7 @@ public class RtspMain {
             public void warm() { System.out.println("[src] warm"); }
             public void keyFrame() { System.out.println("[src] key frame asked"); }
             public byte[][] parameterSets() { return ps; }
+            public String unavailable() { return "0".equals(System.getenv("VIDEO")) ? "Camera video is off on this tablet" : null; }
             public boolean sound() { return true; }
             public String key() { return key; }
         }, new EspDevice.Logger() { public void log(String l) { System.out.println("[log] " + l); } });

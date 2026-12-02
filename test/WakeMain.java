@@ -88,6 +88,33 @@ public final class WakeMain {
                     System.out.print(out);
                     break;
                 }
+                case "stop": {
+                    // Each file through the stop word (with Okay Nabu's model beside, as on the tablet).
+                    final String dir = a[1];
+                    WakeWord w = new WakeWord(new WakeWord.Models() {
+                        public byte[] load(String id) throws java.io.IOException {
+                            try { return bytes(dir + "/" + id + ".tflite"); } catch (Exception e) { throw new java.io.IOException(e); }
+                        }
+                    });
+                    StringBuilder out = new StringBuilder();
+                    w.choose(0);
+                    for (int i = 2; i < a.length; i++) {
+                        byte[] pcm = bytes(a[i]);
+                        out.append(Paths.get(a[i]).getFileName());
+                        w.reset();
+                        w.stopWord(false);
+                        w.stopWord(true);
+                        byte[] part = new byte[640];
+                        for (int at = 0; at + 640 <= pcm.length; at += 640) {
+                            System.arraycopy(pcm, at, part, 0, 640);
+                            String heard = w.hear(part, 640);
+                            if (heard != null) out.append(" | ").append(heard).append('@').append(at / 32).append("ms avg ").append(w.lastAverage).append(" most ").append(w.lastMost);
+                        }
+                        out.append('\n');
+                    }
+                    System.out.print(out);
+                    break;
+                }
                 case "detect": {
                     // Each file through each phrase: what it heard and when.
                     final String dir = a[1];

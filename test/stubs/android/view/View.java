@@ -10,6 +10,8 @@ public class View {
     public void layout(int w, int h) { int ow = this.w, oh = this.h; this.w = w; this.h = h; onSizeChanged(w, h, ow, oh); }
     public void invalidate() { invalidations++; }
     public void postInvalidate() { invalidations++; }
+    public void postInvalidateDelayed(long ms) { invalidations++; }
+    public void setWillNotDraw(boolean b) {}
     protected void onAttachedToWindow() {}
     protected void onDetachedFromWindow() {}
     public void setKeepScreenOn(boolean b) {}

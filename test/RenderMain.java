@@ -277,7 +277,38 @@ public class RenderMain {
             assist.sounds = new Assist.Sounds() {
                 public void wake() { System.out.println("[sound] wake"); }
                 public void thinking() { System.out.println("[sound] thinking"); }
+                public void timer() { System.out.println("[sound] timer"); }
+                public void timerStop() { System.out.println("[sound] timer stops"); }
             };
+            if (System.getenv("PLAYER") != null) {
+                // A media player that "plays" an announcement for PLAYER seconds, and stops when told.
+                final EspDevice.MediaPlayer mp = app.screen.mediaPlayer;
+                final long seconds = Long.parseLong(System.getenv("PLAYER"));
+                mp.listener = new EspDevice.MediaPlayer.Listener() {
+                    volatile int round;
+                    public void command(int c) {}
+                    public void volume(float v) {}
+                    public void play(String url, boolean announcement) {
+                        final int mine = ++round;
+                        System.out.println("[player] announcing " + url);
+                        mp.set(EspDevice.MediaPlayer.ANNOUNCING, 0.5f, false);
+                        new Thread(new Runnable() {
+                            public void run() {
+                                try { Thread.sleep(seconds * 1000); } catch (InterruptedException e) { return; }
+                                if (round == mine && mp.playerState() == EspDevice.MediaPlayer.ANNOUNCING) {
+                                    System.out.println("[player] announcement done");
+                                    mp.set(EspDevice.MediaPlayer.IDLE, 0.5f, false);
+                                }
+                            }
+                        }).start();
+                    }
+                    public void stopAnnouncement() {
+                        round++;
+                        System.out.println("[player] announcement stopped");
+                        mp.set(EspDevice.MediaPlayer.IDLE, 0.5f, false);
+                    }
+                };
+            }
             if (System.getenv("WAKE") != null) wake(app.screen, assist, System.getenv("WAKE"));
         }
         if (System.getenv("BLE") != null) fakeBluetooth(app.screen);
@@ -312,6 +343,8 @@ public class RenderMain {
             public void openWidgets() { System.out.println("[ui] widget page opened"); }
         });
         view[0].layout(w, h);
+        ROLLS = new app.tilescreen.ui.RollLayer(new android.content.Context());
+        view[0].rollLayer(ROLLS);
         render(view[0], dir.resolve("00-waiting.png"), w, h);
         Path cmd = Paths.get("/tmp/ts-cmd");
         while (true) {
@@ -324,6 +357,12 @@ public class RenderMain {
             try {
                 if (p[0].equals("render")) {
                     render(view[0], dir.resolve(p[1] + ".png"), view[0].getWidth(), view[0].getHeight());
+                } else if (p[0].equals("heard")) {
+                    // As if the wake word's recording heard the stop word or the wake phrase (WakeListener's two calls).
+                    final Assist as = app.screen.assist;
+                    System.out.println("[heard] " + p[1] + " (stop wanted " + as.stopWanted() + ", echo wanted " + as.echoWanted() + ")");
+                    if (p[1].equals("stop")) as.stopWord(); else as.wake("Okay Nabu");
+                    android.os.Handler.drain();
                 } else if (p[0].equals("size")) {
                     view[0].layout(Integer.parseInt(p[1]), Integer.parseInt(p[2]));
                     render(view[0], dir.resolve("_scratch.png"), view[0].getWidth(), view[0].getHeight());
@@ -386,10 +425,17 @@ public class RenderMain {
         javax.imageio.ImageIO.write(img, "png", out.toFile());
     }
 
+    static app.tilescreen.ui.RollLayer ROLLS;
+
     static void render(TileView v, Path out, int w, int h) throws IOException {
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         java.awt.Graphics2D g = img.createGraphics();
         v.draw(new android.graphics.Canvas(g));
+        // Rolling text: its layer over the tiles, as MainActivity stacks it (NO_ROLLS leaves it out).
+        if (ROLLS != null && System.getenv("NO_ROLLS") == null) {
+            ROLLS.layout(w, h);
+            ROLLS.draw(new android.graphics.Canvas(g));
+        }
         g.dispose();
         javax.imageio.ImageIO.write(img, "png", out.toFile());
     }

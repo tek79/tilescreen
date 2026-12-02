@@ -9,9 +9,10 @@ public class Canvas {
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
     }
-    private void paint(Paint p) { g.setColor(new java.awt.Color(p.color, true)); g.setStroke(new BasicStroke(p.stroke, p.cap == Paint.Cap.ROUND ? BasicStroke.CAP_ROUND : p.cap == Paint.Cap.SQUARE ? BasicStroke.CAP_SQUARE : BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND)); }
+    private void paint(Paint p) { g.setColor(new java.awt.Color(p.color, true)); if (p.shader != null && p.shader.awt() != null) g.setPaint(p.shader.awt()); g.setStroke(new BasicStroke(p.stroke, p.cap == Paint.Cap.ROUND ? BasicStroke.CAP_ROUND : p.cap == Paint.Cap.SQUARE ? BasicStroke.CAP_SQUARE : BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND)); }
     private final java.util.ArrayDeque<Object[]> saved = new java.util.ArrayDeque<Object[]>();
     public int save() { saved.push(new Object[]{g.getTransform(), g.getClip()}); return saved.size(); }
+    public void rotate(float degrees, float px, float py) { g.rotate(Math.toRadians(degrees), px, py); }
     public void restore() { Object[] o = saved.pop(); g.setTransform((AffineTransform) o[0]); g.setClip((Shape) o[1]); }
     public void translate(float x, float y) { g.translate(x, y); }
     public void scale(float x, float y) { g.scale(x, y); }
