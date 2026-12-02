@@ -127,10 +127,15 @@ public final class Screen {
                 return answer;
             }
         }));
+        // show_page takes a page's id (the sixteen hex characters of page_list in the layout sensor) or its number, as
+        // text (Tessera 0.4.111, page_protocol.h ask): an id stays with its page however the pages are ordered.
         device.add(new EspDevice.Action("show_page", new String[]{"page"},
-                new int[]{EspDevice.ARG_INT}, false, new EspDevice.Handler() {
+                new int[]{EspDevice.ARG_STRING}, false, new EspDevice.Handler() {
             public Object run(Map<String, Object> args) {
-                tessera.showPage(((Integer) args.get("page")));
+                if (!tessera.showPage(String.valueOf(args.get("page")))) {
+                    log.log("navigation: show page: \"" + args.get("page") + "\" is no page of this tablet");
+                    return null;
+                }
                 Ui u = ui;
                 if (u != null && !TILES.equals(showing.get())) u.show(TILES);
                 return null;
@@ -156,8 +161,15 @@ public final class Screen {
                 return null;
             }
         }));
-        device.add(new EspDevice.Action("open_settings", new String[0], new int[0], false, new EspDevice.Handler() {
+        // open_settings as Tessera's (packages/core.yaml): `page` names a page of its settings, which the tablet has as
+        // one page, so any page opens it; a negative one closes it, and every card, and goes back to page 1.
+        device.add(new EspDevice.Action("open_settings", new String[]{"page"}, new int[]{EspDevice.ARG_INT}, false, new EspDevice.Handler() {
             public Object run(Map<String, Object> args) {
+                Object page = args.get("page");
+                if (page instanceof Integer && (Integer) page < 0) {
+                    screenSettings.goHome();
+                    return null;
+                }
                 screenSettings.wakeButton();
                 Ui u = ui;
                 if (u != null) u.openSettings();
@@ -387,7 +399,8 @@ public final class Screen {
     public synchronized Assist enableVoice() {
         if (assist != null) return assist;
         screenSettings.voiceToggles(device);
-        device.voiceFeatures = 1 | 4 | 16;
+        // TIMERS 8 (Home Assistant sets timers by voice here; the tablet counts and rings them), START_CONVERSATION 32.
+        device.voiceFeatures = 1 | 4 | 8 | 16 | 32;
         // The wake words, offered to Home Assistant as the satellite's (one listens: Wake phrase).
         String[][] words = new String[WakeWord.IDS.length][];
         for (int i = 0; i < words.length; i++) words[i] = new String[]{WakeWord.IDS[i], WakeWord.PHRASES[i]};
@@ -463,7 +476,43 @@ public final class Screen {
 
 
     public boolean perform(String service, Map<String, String> data, Map<String, String> templates) {
-        return device.callHomeAssistant(service, data, templates, false);
+        boolean sent = device.callHomeAssistant(service, data, templates, false);
+        if (sent && data != null && !service.startsWith("logbook.")) logAction(data.get("entity_id"));
+        return sent;
+    }
+
+    /** Where an entity is on the glass now, for the logbook's line: {the page's title, the tile's name} (TileView). */
+    public interface Places { String[] of(String entity); }
+    public volatile Places places;
+    private final java.util.LinkedHashMap<String, Long> loggedActions = new java.util.LinkedHashMap<String, Long>();
+
+    /**
+     * The line in Home Assistant's logbook for an action a finger sent (Tessera 0.4.108, action_log.h): `logbook.log` on
+     * the entity, "operated on Kitchen tablet, page Living room, tile Lamp". Home Assistant runs an action that comes
+     * from an ESPHome device without a sender, so the entity's own row names no device. Repeats on one entity within five
+     * seconds (a slider's steps) give one line.
+     */
+    private void logAction(String entity) {
+        if (entity == null || entity.isEmpty() || entity.contains(",")) return;
+        long now = System.currentTimeMillis();
+        synchronized (loggedActions) {
+            Long at = loggedActions.get(entity);
+            if (at != null && now - at < 5000) return;
+            loggedActions.remove(entity);
+            loggedActions.put(entity, now);
+            while (loggedActions.size() > 4) loggedActions.remove(loggedActions.keySet().iterator().next());
+        }
+        String screen = settings.friendly == null ? "" : settings.friendly.trim();
+        if (screen.isEmpty()) return;
+        Places p = places;
+        String[] where = p == null ? null : p.of(entity);
+        String page = where == null || where[0] == null ? "" : where[0], tile = where == null || where[1] == null ? "" : where[1];
+        String message = "operated on " + screen + (page.isEmpty() ? "" : ", page " + page) + (tile.isEmpty() ? "" : ", tile " + tile);
+        Map<String, String> data = new java.util.LinkedHashMap<String, String>();
+        data.put("name", screen);
+        data.put("message", message);
+        data.put("entity_id", entity);
+        device.callHomeAssistant("logbook.log", data, null, false);
     }
 
     public Settings settings() { return settings; }

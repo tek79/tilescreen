@@ -27,6 +27,8 @@ final class WakeListener {
     private final Object lock = new Object();
 
     private volatile boolean visible = true, dreaming, live, closed, phoneBusy;
+    /** The echo canceller is on now; whether it was tried once this run. */
+    private boolean echoNow, echoChecked;
     private volatile long hiddenAt;
     private volatile int taken;
     private volatile Assist.Sink sink;
@@ -158,7 +160,7 @@ final class WakeListener {
                 }
                 if (in == null) {
                     try {
-                        word.choose(settings.assistWakePhrase());
+                        word.choose(settings.assistWakePhrase(), settings.assistSensitivity());
                     } catch (Exception e) {
                         app.log("wake: the model didn't load (" + e + ")");
                         waitChange(60000);
@@ -172,15 +174,25 @@ final class WakeListener {
                     }
                     word.reset();
                     changed = false;
+                    echoNow = false;
                     setLive(true);
-                    app.log("wake: listening for \"" + word.phrase() + "\"");
+                    app.log("wake: listening for \"" + word.phrase() + "\"" + (settings.assistSensitivity() > 0
+                            ? " (" + ScreenSettings.SENSITIVITIES[settings.assistSensitivity()].toLowerCase(java.util.Locale.US) + ")" : ""));
+                    if (!echoChecked) {
+                        // Whether Android's echo canceller takes this recording decides where Interrupt by voice starts.
+                        echoChecked = true;
+                        boolean works = in.echoWorks();
+                        app.log("voice: echo canceller " + (works ? "attached" : "not available") + " on the wake word's recording");
+                        if (settings.decideInterrupt(works))
+                            app.log("voice: Interrupt by voice starts " + (works ? "on" : "off (no echo canceller)"));
+                    }
                 }
                 if (changed) {
                     // The phrase may be another now; the recording stays.
                     changed = false;
                     try {
                         String before = word.phrase();
-                        word.choose(settings.assistWakePhrase());
+                        word.choose(settings.assistWakePhrase(), settings.assistSensitivity());
                         if (!before.equals(word.phrase())) app.log("wake: listening for \"" + word.phrase() + "\"");
                     } catch (Exception e) {
                         app.log("wake: the model didn't load (" + e + ")");
@@ -199,6 +211,13 @@ final class WakeListener {
                     continue;
                 }
                 failures = 0;
+                // While an answer plays (or a timer rings): the echo canceller on, and "stop" heard too.
+                boolean wantEcho = assist.echoWanted();
+                if (wantEcho != echoNow) {
+                    echoNow = wantEcho;
+                    in.echo(wantEcho);
+                }
+                word.stopWord(assist.stopWanted());
                 Assist.Sink s = sink;
                 if (s != null) s.part(part.clone());
                 Assist.Sink t = tap;
@@ -220,7 +239,10 @@ final class WakeListener {
                     final String phrase = heard;
                     // The question starts over the network; the recording goes on meanwhile.
                     new Thread(new Runnable() {
-                        public void run() { assist.wake(phrase); }
+                        public void run() {
+                            if (phrase.equals(WakeWord.STOP)) assist.stopWord();
+                            else assist.wake(phrase);
+                        }
                     }, "wake-ask").start();
                 }
             }

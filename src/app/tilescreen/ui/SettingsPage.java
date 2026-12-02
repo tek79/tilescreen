@@ -114,7 +114,6 @@ final class SettingsPage {
             lift.enabled = s.get("android_saver") == 0;
             out.add(lift);
             Row system = row(TOGGLE, "Android brightness", "system_brightness");
-            system.enabled = s.get("android_saver") == 0;
             out.add(system);
             Row battery = row(TOGGLE, "Screen off in standby on battery", "battery_dark");
             battery.enabled = s.get("android_saver") == 0;
@@ -141,6 +140,7 @@ final class SettingsPage {
             out.add(row(TOGGLE, "Call ringtone", "call_ringtone"));
             out.add(row(TOGGLE, "Do not disturb", "do_not_disturb"));
             out.add(row(TOGGLE, "Icon toggles, tap opens controls", "icon_toggles"));
+            out.add(row(TOGGLE, "Rolling text", "rolling_text"));
             // The settings of the plugins this app draws (tap_sound, waste_collection).
             out.add(row(TOGGLE, "Tap sound", "tap_sound"));
             out.add(row(TOGGLE, "Waste in top bar", "waste_in_bar"));
@@ -155,6 +155,10 @@ final class SettingsPage {
                 out.add(row(TOGGLE, "Wake sound", "assist_wake_sound"));
                 out.add(row(TOGGLE, "Thinking sound", "assist_thinking_sound"));
                 out.add(row(TOGGLE, "Show popup", "assist_show_popup"));
+                out.add(row(TOGGLE, "Interrupt by voice", "assist_interrupt"));
+                Row sens = row(CHOICE, "Wake word sensitivity", "assist_sensitivity");
+                sens.options = app.tilescreen.core.ScreenSettings.SENSITIVITIES;
+                out.add(sens);
                 Row ask = row(ACTION, "Ask the assistant", null);
                 ask.icon = "robot";
                 ask.action = new Runnable() {

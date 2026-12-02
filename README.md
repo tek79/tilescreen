@@ -42,7 +42,8 @@ then laid out in one place.
 - A **Next alarm** sensor in Home Assistant, like the Home Assistant app's, from the tablet's alarm clock.
 - Sound, as on Tessera's ESP32-P4 screens: a **media player** for text to speech and music, **Talk** to the doorbell,
   **calls between screens**, and Home Assistant's **Assist** with a **wake word heard on the tablet itself** (on a tablet
-  with a microphone).
+  with a microphone), **timers set by voice**, and stopping the assistant by voice ("stop" or the wake word), as on
+  Home Assistant Voice.
 - An ESPHome **Bluetooth proxy**, with connections, on a tablet with Bluetooth LE.
 - The tablet's **camera** in Home Assistant (Tessera's Screen camera): pictures, and **live video with sound** through
   Tessera's Video in Home Assistant, from the front camera; **video calls** between screens; its own camera on a

@@ -188,6 +188,54 @@ final class Style {
         }
     }
 
+    // ---- A thermostat tile's own line (Tessera firmware 0.68.0, tile_controls.h climate_tile_line) ----
+    // The parts the tile names in its second line ("show:mode,target,now", the inspector's switches), in this order,
+    // joined by " · ": its mode (Cool), what it is doing (Cooling), the temperature it is set to (19°, or a range) and the
+    // room's ("Now 22.5°"). Without a choice: the mode, the target and the room's. One that is off says Off and, when
+    // chosen, the room's temperature. Where the tile's own -/+ shows the target, the line leaves it out.
+    static final int CLIMATE_MODE = 1, CLIMATE_ACTION = 2, CLIMATE_TARGET = 4, CLIMATE_NOW = 8;
+    static final int CLIMATE_DEFAULT = CLIMATE_MODE | CLIMATE_TARGET | CLIMATE_NOW;
+
+    static int climateParts(String choice) {
+        if (choice == null || !choice.startsWith("show:")) return CLIMATE_DEFAULT;
+        int parts = 0;
+        for (String part : choice.substring(5).split(",")) {
+            if (part.equals("mode")) parts |= CLIMATE_MODE;
+            else if (part.equals("action")) parts |= CLIMATE_ACTION;
+            else if (part.equals("target")) parts |= CLIMATE_TARGET;
+            else if (part.equals("now")) parts |= CLIMATE_NOW;
+        }
+        return parts;
+    }
+
+    /** The line; `drop`: parts left out where the whole has no room (the room's temperature first, then the mode). */
+    static String climateLine(Tessera.Tile t, int parts, boolean stepper, int drop) {
+        parts &= ~drop;
+        StringBuilder b = new StringBuilder();
+        String unit = degree(t);
+        if ("off".equals(t.state)) {
+            add(b, "Off");
+        } else {
+            if ((parts & CLIMATE_MODE) != 0) add(b, words(t.state));
+            String action = t.text("hvac_action");
+            if ((parts & CLIMATE_ACTION) != 0 && action != null && !action.isEmpty()) add(b, words(action));
+            if ((parts & CLIMATE_TARGET) != 0 && !stepper) {
+                Double target = t.number("temperature"), lo = t.number("target_temp_low"), hi = t.number("target_temp_high");
+                if (target != null) add(b, number(target) + unit);
+                else if (lo != null && hi != null) add(b, number(lo) + " - " + number(hi) + unit);
+            }
+        }
+        Double cur = t.number("current_temperature");
+        if ((parts & CLIMATE_NOW) != 0 && cur != null) add(b, "Now " + number(cur) + unit);
+        return b.toString();
+    }
+
+    private static void add(StringBuilder b, String part) {
+        if (part.isEmpty()) return;
+        if (b.length() > 0) b.append(" · ");
+        b.append(part);
+    }
+
     static String stateLine(Tessera.Tile t) {
         String d = t.domain(), s = t.state;
         if (unavailable(t)) return words(s);
@@ -218,14 +266,7 @@ final class Style {
             if (p != null && p > 0 && p < 100) return words(s) + " · " + number(p) + "%";
             return words(s);
         }
-        if (d.equals("climate")) {
-            String unit = degree(t);
-            Double cur = t.number("current_temperature"), target = t.number("temperature");
-            StringBuilder b = new StringBuilder(words(t.text("hvac_action") != null ? t.text("hvac_action") : s));
-            if (cur != null) b.append(" · ").append(number(cur)).append(unit);
-            if (target != null && !"off".equals(s)) b.append(" → ").append(number(target)).append(unit);
-            return b.toString();
-        }
+        if (d.equals("climate")) return climateLine(t, climateParts(t.sub), false, 0);
         if (d.equals("media_player")) {
             String title = t.text("media_title");
             if (title != null && !title.isEmpty() && ("playing".equals(s) || "paused".equals(s))) return title;

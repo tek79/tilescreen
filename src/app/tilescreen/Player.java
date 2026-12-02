@@ -64,6 +64,17 @@ final class Player implements EspDevice.MediaPlayer.Listener {
         });
     }
 
+    public void stopAnnouncement() {
+        main.post(new Runnable() {
+            public void run() {
+                if (announcement != null) {
+                    App.get().log("media: the announcement stopped");
+                    announcementDone(announcement);
+                }
+            }
+        });
+    }
+
     // ----- on the main thread -----
 
     private void onCommand(int c) {

@@ -29,6 +29,8 @@ final class ClockFaces {
     static final class Face {
         int kind = DIGITAL, numerals = 4;
         boolean seconds = true;
+        /** Minute hand (Tessera 0.4.111, `m`): off, the face shows its hour hand alone, and no seconds hand. */
+        boolean minuteHand = true;
         String look = "dark";
 
         static Face of(Map<String, Object> saver) {
@@ -40,7 +42,9 @@ final class ClockFaces {
             Integer n = Json.integer(cf, "n");
             f.numerals = n == null ? 4 : n == 0 || n == 12 ? n : 4;
             Integer s = Json.integer(cf, "s");
-            f.seconds = s == null || s != 0;
+            Integer m = Json.integer(cf, "m");
+            f.minuteHand = m == null || m != 0;
+            f.seconds = f.minuteHand && (s == null || s != 0);
             String l = nz(Json.str(cf, "l"));
             f.look = l.equals("light") || l.equals("auto") ? l : "dark";
             return f;
@@ -167,7 +171,7 @@ final class ClockFaces {
     private static final class Hands {
         float cx, cy, hour, minute, second, tail, mm;
         int blade, stem, sec, hand, edge, accent, face;
-        boolean rim, seconds;
+        boolean rim, seconds, minuteHand = true;
     }
 
     private void secondHand(Canvas c, Hands h, int second) {
@@ -190,7 +194,7 @@ final class ClockFaces {
 
     private void hands(Canvas c, Hands h, Calendar t) {
         hand(c, h, hourAngle(t), h.hour);
-        hand(c, h, minuteAngle(t), h.minute);
+        if (h.minuteHand) hand(c, h, minuteAngle(t), h.minute);
         float r = h.blade * 0.62f;
         if (h.rim) dot(c, h.cx, h.cy, r + Math.max(1, h.blade / 7), h.edge);
         dot(c, h.cx, h.cy, r, h.hand);
@@ -279,7 +283,7 @@ final class ClockFaces {
         Hands h = new Hands();
         h.cx = cx; h.cy = cy; h.hour = inner * 0.62f; h.minute = inner - major * 0.35f; h.second = inner - minor * 0.4f;
         h.tail = S * 0.06f; h.blade = blade; h.stem = Math.max(3, blade / 3); h.sec = Math.max(2, Math.round(S * 0.0055f));
-        h.hand = k.hand; h.edge = k.edge; h.accent = k.accent; h.face = k.face; h.rim = !k.dark; h.seconds = f.seconds; h.mm = mm;
+        h.hand = k.hand; h.edge = k.edge; h.accent = k.accent; h.face = k.face; h.rim = !k.dark; h.seconds = f.seconds; h.minuteHand = f.minuteHand; h.mm = mm;
         hands(c, h, now);
     }
 
@@ -322,7 +326,7 @@ final class ClockFaces {
         Hands h = new Hands();
         h.cx = cx; h.cy = cy; h.hour = R * 0.48f; h.minute = R * 0.78f; h.second = R * 0.86f; h.tail = R * 0.14f;
         h.blade = blade; h.stem = Math.max(3, blade / 3); h.sec = Math.max(2, Math.round(R * 0.011f));
-        h.hand = k.hand; h.edge = k.edge; h.accent = k.accent; h.face = k.face; h.rim = !k.dark; h.seconds = f.seconds; h.mm = mm;
+        h.hand = k.hand; h.edge = k.edge; h.accent = k.accent; h.face = k.face; h.rim = !k.dark; h.seconds = f.seconds; h.minuteHand = f.minuteHand; h.mm = mm;
         hands(c, h, now);
     }
 
@@ -538,7 +542,7 @@ final class ClockFaces {
         int w = Math.max(6, (int) (R * 0.09f));
         float ha = hourAngle(now), ma = minuteAngle(now);
         stroke(c, cx, cy, cx + (float) Math.sin(ha) * R * 0.48f, cy - (float) Math.cos(ha) * R * 0.48f, w, hand, true);
-        stroke(c, cx, cy, cx + (float) Math.sin(ma) * R * 0.72f, cy - (float) Math.cos(ma) * R * 0.72f, w * 2 / 3, hand, true);
+        if (f.minuteHand) stroke(c, cx, cy, cx + (float) Math.sin(ma) * R * 0.72f, cy - (float) Math.cos(ma) * R * 0.72f, w * 2 / 3, hand, true);
         dot(c, cx, cy, w * 0.75f, red);
         if (f.seconds) {
             Hands h = new Hands();

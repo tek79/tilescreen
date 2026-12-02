@@ -42,6 +42,14 @@ public final class ScreenSettings {
             callRingtone = 1, callSwitching = 1, doNotDisturb = 0,
             assistWakeSound = 1, assistThinkingSound = 1, assistShowPopup = 1;
     /**
+     * Interrupt by voice: the wake word or "stop" stops an answer or an announcement as it plays (as on Home Assistant
+     * Voice). -1 until the tablet's first recording says whether Android's echo canceller takes it (decideInterrupt): on
+     * with one, off without, as a tablet that hears its own answer could stop itself. A ringing timer stops by voice
+     * either way. Wake word sensitivity: 0 the models' own cutoffs, 1 and 2 lower ones (WakeWord.CUTOFFS).
+     */
+    private int assistInterrupt = -1, assistSensitivity = 0;
+    public static final String[] SENSITIVITIES = {"Slightly sensitive", "Moderately sensitive", "Very sensitive"};
+    /**
      * The wake word (voice_assist's Wake word and Wake phrase). Tessera's is on by default; here it starts off, so an
      * update never leaves a wall of tablets listening that nobody switched on.
      */
@@ -66,6 +74,8 @@ public final class ScreenSettings {
     private int androidSaver = 0;
     /** The app's own too: a tile's icon toggles it and a tap anywhere else opens its card. */
     private int iconToggles = 0;
+    /** Rolling text (0.28.0): a tile's name or second line too long for it rolls by, as on Tessera 0.4.111; off, it ends in "…". */
+    private int rollingText = 1;
     /** The app's own too: Android's brightness (auto, if the tablet has a light sensor) while awake; standby still dims. */
     private int systemBrightness = 0;
     /** The app's own too: picking the tablet up (its accelerometer) wakes it from standby. */
@@ -84,7 +94,7 @@ public final class ScreenSettings {
     public volatile Runnable onSleep;
 
     private final EspDevice.Number eBrightness, eStandbyBrightness, eNightBrightness, eStandbySeconds, eAutoHomeSeconds;
-    private final EspDevice.Switch eStandby, eNight, eDark, eAutoHome, eHomeOnStandby, eSwipe, ePageButtons, eHomeButton, eLoopPages, eCallRingtone, eCallSwitching, eDoNotDisturb, eAndroidSaver, eIconToggles, eSystemBrightness, eLiftWake, eBatteryDark, eTapSound, eWasteInBar;
+    private final EspDevice.Switch eStandby, eNight, eDark, eAutoHome, eHomeOnStandby, eSwipe, ePageButtons, eHomeButton, eLoopPages, eCallRingtone, eCallSwitching, eDoNotDisturb, eAndroidSaver, eIconToggles, eRollingText, eSystemBrightness, eLiftWake, eBatteryDark, eTapSound, eWasteInBar;
     private final EspDevice.Number eWasteDays;
     private final EspDevice.Time eNightStart, eNightEnd;
     private final EspDevice.Select eRotation;
@@ -132,6 +142,7 @@ public final class ScreenSettings {
         // Not one of Tessera's settings (its panel doesn't list it); a name of its own so it never clashes with one.
         eAndroidSaver = toggle(device, "use_android_screensaver", "Use Android screensaver", "mdi:android", "android_saver");
         eIconToggles = toggle(device, "icon_toggles_tap_opens", "Icon toggles, tap opens controls", "mdi:gesture-tap-button", "icon_toggles");
+        eRollingText = toggle(device, "rolling_text", "Rolling text", "mdi:text-recognition", "rolling_text");
         eSystemBrightness = toggle(device, "android_brightness_while_awake", "Android brightness", "mdi:brightness-auto", "system_brightness");
         eBatteryDark = toggle(device, "screen_off_in_standby_on_battery", "Screen off in standby on battery", "mdi:battery-off-outline", "battery_dark");
         // The plugins' own settings, named as their plugin.yaml names them so Tessera's editor finds them by name.
@@ -325,8 +336,8 @@ public final class ScreenSettings {
         eCameraField.set(FIELDS[fv]);
     }
 
-    private EspDevice.Switch eWakeWord, eWakeSound, eThinkingSound, eShowPopup;
-    private EspDevice.Select eWakePhrase;
+    private EspDevice.Switch eWakeWord, eWakeSound, eThinkingSound, eShowPopup, eInterrupt;
+    private EspDevice.Select eWakePhrase, eSensitivity;
     /** The wake word or its phrase changed (the app starts or stops listening). */
     public volatile Runnable onWake;
 
@@ -340,6 +351,18 @@ public final class ScreenSettings {
         eWakeSound = toggle(d, "wake_sound", "Wake sound", "mdi:bell-ring", "assist_wake_sound");
         eThinkingSound = toggle(d, "thinking_sound", "Thinking sound", "mdi:timer-sand", "assist_thinking_sound");
         eShowPopup = toggle(d, "show_popup", "Show popup", "mdi:message-text", "assist_show_popup");
+        eInterrupt = toggle(d, "interrupt_by_voice", "Interrupt by voice", "mdi:stop-circle-outline", "assist_interrupt");
+        eSensitivity = new EspDevice.Select("wake_word_sensitivity", "Wake word sensitivity", SENSITIVITIES);
+        eSensitivity.icon = "mdi:ear-hearing";
+        eSensitivity.category = EspDevice.CATEGORY_CONFIG;
+        eSensitivity.onSet = new EspDevice.Select.OnSet() {
+            public void set(String option) {
+                int i = java.util.Arrays.asList(SENSITIVITIES).indexOf(option);
+                if (i >= 0) ScreenSettings.this.set("assist_sensitivity", i);
+                else publish();
+            }
+        };
+        d.add(eSensitivity);
         eWakePhrase = new EspDevice.Select("wake_phrase", "Wake phrase", WakeWord.PHRASES);
         eWakePhrase.icon = "mdi:chat-processing";
         eWakePhrase.category = EspDevice.CATEGORY_CONFIG;
@@ -360,6 +383,20 @@ public final class ScreenSettings {
     public synchronized boolean assistWakeSound() { return assistWakeSound != 0; }
     public synchronized boolean assistThinkingSound() { return assistThinkingSound != 0; }
     public synchronized boolean assistShowPopup() { return assistShowPopup != 0; }
+    public synchronized boolean assistInterrupt() { return assistInterrupt == 1; }
+    public synchronized int assistSensitivity() { return assistSensitivity; }
+
+    /**
+     * The first recording found whether the echo canceller takes it: Interrupt by voice starts on with one, off without.
+     * Once only; true when it decided now (a choice already made stays).
+     */
+    public boolean decideInterrupt(boolean echoCanceller) {
+        synchronized (this) {
+            if (assistInterrupt != -1) return false;
+        }
+        set("assist_interrupt", echoCanceller ? 1 : 0);
+        return true;
+    }
     public boolean hasVoice() { return eWakeSound != null; }
 
     private EspDevice.Switch toggle(EspDevice d, String id, String name, String icon, final String key) {
@@ -387,6 +424,12 @@ public final class ScreenSettings {
         };
         d.add(t);
         return t;
+    }
+
+    /** The settings page and every card close, and the home page shows (open_settings with a negative page). */
+    public void goHome() {
+        Ui u = ui;
+        if (u != null) u.goHome();
     }
 
     public void setUi(Ui u) {
@@ -429,7 +472,7 @@ public final class ScreenSettings {
             Runnable c = onCamera;
             if (c != null) c.run();
         }
-        if (key.equals("assist_wake_word") || key.equals("assist_wake_phrase") || key.equals("microphone")) {
+        if (key.equals("assist_wake_word") || key.equals("assist_wake_phrase") || key.equals("assist_sensitivity") || key.equals("microphone")) {
             Runnable w = onWake;
             if (w != null) w.run();
         }
@@ -468,6 +511,8 @@ public final class ScreenSettings {
         else if (key.equals("assist_wake_sound")) assistWakeSound = flag(value);
         else if (key.equals("assist_thinking_sound")) assistThinkingSound = flag(value);
         else if (key.equals("assist_show_popup")) assistShowPopup = flag(value);
+        else if (key.equals("assist_interrupt")) assistInterrupt = clamp(value, -1, 1);
+        else if (key.equals("assist_sensitivity")) assistSensitivity = clamp(value, 0, SENSITIVITIES.length - 1);
         else if (key.equals("assist_wake_word")) assistWakeWord = flag(value);
         else if (key.equals("assist_wake_phrase")) assistWakePhrase = clamp(value, 0, WakeWord.PHRASES.length - 1);
         else if (key.equals("bluetooth_proxy")) bluetoothProxy = flag(value);
@@ -488,6 +533,7 @@ public final class ScreenSettings {
             if (androidSaver != 0) { dimmed = false; sleepRequested = false; }
             lastTouch = System.currentTimeMillis();
         } else if (key.equals("icon_toggles")) iconToggles = flag(value);
+        else if (key.equals("rolling_text")) rollingText = flag(value);
         else if (key.equals("system_brightness")) systemBrightness = flag(value);
         else if (key.equals("lift_wake")) liftWake = flag(value);
         else if (key.equals("battery_dark")) batteryDark = flag(value);
@@ -523,6 +569,8 @@ public final class ScreenSettings {
         m.put("assist_wake_sound", (double) assistWakeSound);
         m.put("assist_thinking_sound", (double) assistThinkingSound);
         m.put("assist_show_popup", (double) assistShowPopup);
+        m.put("assist_interrupt", (double) assistInterrupt);
+        m.put("assist_sensitivity", (double) assistSensitivity);
         m.put("assist_wake_word", (double) assistWakeWord);
         m.put("assist_wake_phrase", (double) assistWakePhrase);
         m.put("bluetooth_proxy", (double) bluetoothProxy);
@@ -536,6 +584,7 @@ public final class ScreenSettings {
         m.put("microphone", (double) microphone);
         m.put("android_saver", (double) androidSaver);
         m.put("icon_toggles", (double) iconToggles);
+        m.put("rolling_text", (double) rollingText);
         m.put("system_brightness", (double) systemBrightness);
         m.put("lift_wake", (double) liftWake);
         m.put("battery_dark", (double) batteryDark);
@@ -559,11 +608,11 @@ public final class ScreenSettings {
     }
 
     private void publish() {
-        int b, sb, nb, ss, ah, st, ne, nst, nen, dk, ahm, hos, sw, pb, hb, lp, cr, cs, dnd, aw, at, ap, ww, wp, bt, bs, rot, as, it, sys, lw, bd, ts, wb, wd;
+        int b, sb, nb, ss, ah, st, ne, nst, nen, dk, ahm, hos, sw, pb, hb, lp, cr, cs, dnd, aw, at, ap, ai, asn, ww, wp, bt, bs, rot, as, it, sys, lw, bd, ts, wb, wd;
         synchronized (this) {
             b = brightness; sb = standbyBrightness; nb = nightBrightness; ss = standbySeconds; ah = autoHomeSeconds;
             st = standbyEnabled; ne = nightEnabled; nst = nightStart; nen = nightEnd; dk = darkMode; ahm = autoHome;
-            hos = homeOnStandby; sw = swipePages; pb = pageButtons; hb = homeButton; lp = loopPages; cr = callRingtone; cs = callSwitching; dnd = doNotDisturb; aw = assistWakeSound; at = assistThinkingSound; ap = assistShowPopup; ww = assistWakeWord; wp = assistWakePhrase; bt = bluetoothProxy; bs = bluetoothScan; rot = rotation; as = androidSaver; it = iconToggles;
+            hos = homeOnStandby; sw = swipePages; pb = pageButtons; hb = homeButton; lp = loopPages; cr = callRingtone; cs = callSwitching; dnd = doNotDisturb; aw = assistWakeSound; at = assistThinkingSound; ap = assistShowPopup; ai = assistInterrupt; asn = assistSensitivity; ww = assistWakeWord; wp = assistWakePhrase; bt = bluetoothProxy; bs = bluetoothScan; rot = rotation; as = androidSaver; it = iconToggles;
             sys = systemBrightness; lw = liftWake; bd = batteryDark;
             ts = tapSound; wb = wasteInBar; wd = wasteDaysAhead;
         }
@@ -590,6 +639,8 @@ public final class ScreenSettings {
             eWakeSound.set(aw != 0);
             eThinkingSound.set(at != 0);
             eShowPopup.set(ap != 0);
+            eInterrupt.set(ai == 1);
+            eSensitivity.set(SENSITIVITIES[asn]);
         }
         if (eBluetooth != null) {
             eBluetooth.set(bt != 0);
@@ -602,6 +653,7 @@ public final class ScreenSettings {
         eRotation.set(rot + "°");
         eAndroidSaver.set(as != 0);
         eIconToggles.set(it != 0);
+        eRollingText.set(rollingText());
         eSystemBrightness.set(sys != 0);
         eLiftWake.set(lw != 0);
         eBatteryDark.set(bd != 0);
@@ -637,6 +689,8 @@ public final class ScreenSettings {
         if (key.equals("assist_wake_sound")) return assistWakeSound;
         if (key.equals("assist_thinking_sound")) return assistThinkingSound;
         if (key.equals("assist_show_popup")) return assistShowPopup;
+        if (key.equals("assist_interrupt")) return assistInterrupt == 1 ? 1 : 0;
+        if (key.equals("assist_sensitivity")) return assistSensitivity;
         if (key.equals("assist_wake_word")) return assistWakeWord;
         if (key.equals("assist_wake_phrase")) return assistWakePhrase;
         if (key.equals("bluetooth_proxy")) return bluetoothProxy;
@@ -650,6 +704,7 @@ public final class ScreenSettings {
         if (key.equals("microphone")) return microphone;
         if (key.equals("android_saver")) return androidSaver;
         if (key.equals("icon_toggles")) return iconToggles;
+        if (key.equals("rolling_text")) return rollingText;
         if (key.equals("system_brightness")) return systemBrightness;
         if (key.equals("lift_wake")) return liftWake;
         if (key.equals("battery_dark")) return batteryDark;
@@ -683,9 +738,11 @@ public final class ScreenSettings {
     public synchronized boolean androidSaver() { return androidSaver != 0; }
 
     public synchronized boolean iconToggles() { return iconToggles != 0; }
+    public synchronized boolean rollingText() { return rollingText != 0; }
 
     /** Whether Android sets the brightness: awake always, and in standby while the tablet charges. */
-    public synchronized boolean systemBrightness() { return systemBrightness != 0 && androidSaver == 0; }
+    /** Android brightness: awake always (also with Use Android screensaver, 0.27.0); in standby see apply(). */
+    public synchronized boolean systemBrightness() { return systemBrightness != 0; }
 
     /** On the charger or not (ACTION_POWER_CONNECTED and DISCONNECTED): standby looks again. */
     public void charging(boolean on) {
@@ -908,7 +965,9 @@ public final class ScreenSettings {
         int level;
         synchronized (this) {
             d = dimmed;
-            boolean sys = systemBrightness != 0 && androidSaver == 0;
+            // Awake, Android brightness holds with Use Android screensaver too (before 0.27.0 Tessera's Brightness
+            // went in then); standby with Use Android screensaver is Android's own screen and stays as it was.
+            boolean sysAwake = systemBrightness != 0, sys = sysAwake && androidSaver == 0;
             if (d && batteryDark != 0 && !charging) {
                 // Off the charger, standby is dark: no screensaver, the backlight off.
                 level = 0;
@@ -922,7 +981,7 @@ public final class ScreenSettings {
             } else {
                 level = brightness;
                 saver = false;
-                android = sys;
+                android = sysAwake;
             }
         }
         u.power(d, level, saver, android);

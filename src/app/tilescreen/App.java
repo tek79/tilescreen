@@ -53,6 +53,8 @@ public final class App extends Application {
     public void onCreate() {
         super.onCreate();
         self = this;
+        // Emoji in texts: Android draws them from 4.4 on (core.Emoji).
+        app.tilescreen.core.Emoji.drawn = android.os.Build.VERSION.SDK_INT >= 19;
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         // Android's own screensaver (a dream) covers the app but isn't another app: the wake word keeps listening under
         // it (the app's foreground service keeps the microphone allowed), and a phrase heard wakes the screen.
@@ -524,6 +526,8 @@ public final class App extends Application {
             assist.sounds = new app.tilescreen.core.Assist.Sounds() {
                 public void wake() { assistSound(true); }
                 public void thinking() { assistSound(false); }
+                public void timer() { Chime.timer(); }
+                public void timerStop() { Chime.stopTimer(); }
             };
             loadAssistSounds();
             // The wake word on the tablet (Wake word, Wake phrase): listens while it is on.

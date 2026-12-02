@@ -103,6 +103,54 @@ public final class TileView extends View {
 
     private Tessera.Layout layout;
     private int page = -1;
+    /** Rolling text: the layer over the tiles that rolls lines too long for them, and the lines of this drawing. */
+    private RollLayer rollLayer;
+    private List<RollLayer.Roll> rolls = new ArrayList<RollLayer.Roll>();
+    private boolean rollsHere;
+
+    public void rollLayer(RollLayer layer) { rollLayer = layer; }
+
+    /**
+     * A tile's name or second line at (x, y) in `width`: drawn cut with "…", or, where it is too long and may roll
+     * (Rolling text on, the tile's own switch not off, nothing over the page), handed to the roll layer instead.
+     */
+    private void line(Canvas c, Tessera.Tile t, boolean name, String s, float x, float y, float width) {
+        if (s == null || s.isEmpty() || width <= 0) return;
+        if (rollsHere && text.measureText(s) > width && !"off".equals(Json.str(t.options, name ? "name_scroll" : "sub_scroll"))) {
+            RollLayer.Roll r = new RollLayer.Roll();
+            r.text = s;
+            r.face = text.getTypeface();
+            r.size = text.getTextSize();
+            r.color = text.getColor();
+            r.alpha = 255; // the colour carries the alpha already
+            r.x = x;
+            r.baseline = y;
+            r.width = width;
+            r.clip = new RectF(x, y - r.size * 1.1f, x + width, y + r.size * 0.4f);
+            rolls.add(r);
+            return;
+        }
+        c.drawText(fit(s, width), x, y, text);
+    }
+    /** The tiles on the glass and their page, for the logbook's line (Screen.places). */
+    private volatile List<Integer> shownNow = new ArrayList<Integer>();
+    private volatile int shownPage = -1;
+
+    /** {the page's title, the name of its tile of `entity`} for the logbook's line. */
+    private String[] placeOf(String entity) {
+        Tessera.Layout l = layout;
+        if (l == null) return null;
+        int p = shownPage;
+        String page = p >= 0 && p < l.pages.size() ? l.pages.get(p).title : "";
+        if (page == null || page.isEmpty()) page = l.title;
+        String tile = "";
+        for (int i : shownNow) {
+            if (i >= l.tiles.size()) continue;
+            Tessera.Tile t = l.tiles.get(i);
+            if (entity.equals(t.entity)) { tile = t.name; break; }
+        }
+        return new String[]{page, tile};
+    }
     private long seenAsk;
     private int cardTile = -1;
     private Screen.Alert alert;
@@ -348,8 +396,19 @@ public final class TileView extends View {
         Style.use(screen.screenSettings.dark());
         c.drawColor(Style.BG);
         layout = screen.tessera.layout();
+        if (screen.places == null) {
+            screen.places = new app.tilescreen.core.Screen.Places() {
+                public String[] of(String entity) { return placeOf(entity); }
+            };
+        }
         Style.clock24 = layout.clock24;
         boolean shown = screen.tessera.shown() && !layout.pages.isEmpty();
+        // Lines roll only on the page itself: never under a card, a popup, the settings, a call or an alert.
+        rolls = new ArrayList<RollLayer.Roll>();
+        Assist assisting = screen.assist;
+        rollsHere = rollLayer != null && shown && screen.screenSettings.rollingText() && cardTile < 0 && pluginCard == null
+                && speakerAsk == null && calendarOpen < 0 && !settingsOpen && ring == null && callStage == CALL_NONE
+                && alert == null && (assisting == null || !assisting.popupOpen());
         if (!shown) {
             drawWaiting(c, screen, w, h);
         } else {
@@ -371,6 +430,7 @@ public final class TileView extends View {
         else drawAssistPopup(c, w, h);
         if (alert != null) drawAlert(c, w, h);
         if (banner != null && SystemClock.uptimeMillis() < bannerUntil) drawBanner(c, w, h);
+        if (rollLayer != null) rollLayer.set(rolls);
     }
 
     private void settlePage(Screen screen) {
@@ -465,6 +525,8 @@ public final class TileView extends View {
             cells.add(cell);
         }
         livePictures(screen, shown, rects, w, h);
+        shownNow = new ArrayList<Integer>(shown);
+        shownPage = page;
         for (int k = 0; k < shown.size(); k++) {
             int i = shown.get(k);
             drawTile(c, i, effective(layout.tiles.get(i)), rects.get(k), cells.get(k), Math.min(cw, ch * 1.4f));
@@ -978,7 +1040,7 @@ public final class TileView extends View {
             hit.tap = hit.hold = new Runnable() {
                 public void run() { cardTile = index; }
             };
-            drawVacuumTile(c, index, t, new RectF(r.left + pad, r.top + pad * 0.8f, r.right - pad, r.bottom - pad * 0.8f), fs,
+            drawVacuumTile(c, index, t, new RectF(r.left + pad, r.top + pad * 0.8f, r.right - pad, r.bottom - pad * 0.8f), r, fs,
                     fg, dim, pastel != 0 ? 0x22000000 : Style.RAISED);
             return;
         }
@@ -1028,7 +1090,8 @@ public final class TileView extends View {
         }
         // A weather tile's forecast (forecast_tile.h, weather_week.h): the days beside the weather now on a wide tile,
         // the head and the week on a taller one.
-        if (t.domain().equals("weather") && "forecast".equals(t.display) && cell.columns >= 2 && WeatherCard.has(t)
+        if (t.domain().equals("weather") && ("forecast".equals(t.display) || "hourly".equals(t.display)) && cell.columns >= 2
+                && (WeatherCard.has(t) || WeatherCard.nextHours(WeatherCard.hours(t)).size() >= 2)
                 && !"unavailable".equals(t.state)) {
             RectF box = new RectF(r.left + pad, r.top + pad * 0.8f, r.right - pad, r.bottom - pad * 0.8f);
             if (weather().drawTile(c, t, box, fs, fg, dim, pastel != 0 ? 0x22000000 : Style.LINE, cell.rows >= 2)) return;
@@ -1107,11 +1170,16 @@ public final class TileView extends View {
             q.hold = tapFor(index, t, true);
             hits.add(q);
         }
-        if (t.domain().equals("climate") && plan != null && !dead) {
-            // A thermostat's circle turns it on and off; off is not on its mode bar.
+        if (t.domain().equals("climate") && plan != null && !dead && climatePower(t, false) != null) {
+            // A thermostat's circle turns it on and off where it can be (Tessera 0.4.107); off is not on its mode bar.
             Hit power = new Hit(new RectF(icx - ic / 2, icy - ic / 2, icx + ic / 2, icy + ic / 2));
             power.tap = new Runnable() {
-                public void run() { call("off".equals(t.state) ? "climate.turn_on" : "climate.turn_off", t); }
+                public void run() {
+                    String[] how = climatePower(t, true);
+                    if (how == null) return;
+                    if (how.length == 1) call(how[0], t);
+                    else call("climate.set_hvac_mode", t, "hvac_mode", how[1]);
+                }
             };
             hits.add(power);
         }
@@ -1150,14 +1218,11 @@ public final class TileView extends View {
         String state = e.startsWith("screen.page_") ? "" : Style.stateLine(t);
         if (value != null && Style.bigValue(t)) state = "";
         if (t.domain().equals("weather")) state = Style.words(t.state);
-        if (t.domain().equals("climate")) {
-            String action = t.text("hvac_action");
-            Double cur = t.number("current_temperature"), target = t.number("temperature");
-            String mode = Style.words("off".equals(t.state) || action == null || action.equals("idle") ? t.state : action);
-            if (plan != null) state = mode + (cur != null ? " · " + Style.number(cur) + Style.degree(t) : "");
-            else state = mode + (target != null && !"off".equals(t.state) ? " · " + Style.number(target) + Style.degree(t) : "");
-            if (dead) state = Style.words(t.state);
-        }
+        // A thermostat: its own line (Style.climateLine), without the target where the tile's -/+ or big number shows it.
+        boolean climateLine = t.domain().equals("climate") && !dead && (t.sub == null || t.sub.isEmpty() || t.sub.equals("auto") || t.sub.startsWith("show:"));
+        boolean climateStepper = plan != null && (tallClimate || java.util.Arrays.asList(plan).contains("stepper"));
+        if (climateLine) state = Style.climateLine(t, Style.climateParts(t.sub), climateStepper, 0);
+        else if (t.domain().equals("climate") && dead) state = Style.words(t.state);
         // What the second line was set to in Tessera (firmware 0.2.90+) wins over every line the screen works out
         // itself, but not over an unavailable entity: that still says so (chosen_subtitle).
         String chosen = chosenLine(t);
@@ -1181,12 +1246,21 @@ public final class TileView extends View {
         text.setTextSize(fs * 0.86f);
         text.setColor(lockAsks(t) ? Style.ORANGE : dim);
         text.setAlpha(alpha);
-        if (!state.isEmpty()) c.drawText(fit(state, width), nameX, stateY, text);
+        if (climateLine && text.measureText(state) > width) {
+            // No room for the whole: without the room's temperature, then without the mode as well (climate_tile_shorter).
+            for (int drop : new int[]{Style.CLIMATE_NOW, Style.CLIMATE_NOW | Style.CLIMATE_MODE}) {
+                String shorter = Style.climateLine(t, Style.climateParts(t.sub), climateStepper, drop);
+                if (shorter.isEmpty()) break;
+                state = shorter;
+                if (text.measureText(state) <= width) break;
+            }
+        }
+        if (!state.isEmpty()) line(c, t, false, state, nameX, stateY, width);
         text.setTypeface(medium);
         text.setTextSize(fs);
         text.setColor(fg);
         text.setAlpha(alpha);
-        c.drawText(fit(t.name, width), nameX, nameY, text);
+        line(c, t, true, t.name, nameX, nameY, width);
         text.setAlpha(255);
 
         if (plan != null) {
@@ -1211,6 +1285,31 @@ public final class TileView extends View {
      * "" for none, words of your own, or a value of the entity, which the add-on sends finished (`x.s`) or as the
      * moment it names (`x.sm`, seconds), said here as a time ago.
      */
+    // Home Assistant's feature bits a row needs besides its list (Tessera 0.4.106/0.4.107, as Home Assistant's own cards).
+    static final int CLIMATE_FAN_MODE = 8, CLIMATE_SWING_MODE = 32, CLIMATE_TURN_OFF = 128, CLIMATE_TURN_ON = 256, HUMIDIFIER_MODES = 1;
+
+    static boolean feature(Tessera.Tile t, int bit) {
+        Double f = t.number("supported_features");
+        return f != null && (f.intValue() & bit) != 0;
+    }
+
+    /**
+     * How a thermostat's power key turns it off or on (`log` unused), or null where it can't: {service} for Home
+     * Assistant's own turn_off / turn_on, {"", mode} for its "off" mode or, back on, the first other mode, where Home
+     * Assistant offers no turn off or on (Tessera 0.4.107: the key only while it can do something).
+     */
+    static String[] climatePower(Tessera.Tile t, boolean log) {
+        List<Object> modes = t.list("hvac_modes");
+        boolean off = "off".equals(t.state);
+        if (!off) {
+            if (feature(t, CLIMATE_TURN_OFF)) return new String[]{"climate.turn_off"};
+            return modes != null && modes.contains("off") ? new String[]{"", "off"} : null;
+        }
+        if (feature(t, CLIMATE_TURN_ON)) return new String[]{"climate.turn_on"};
+        if (modes != null) for (Object m : modes) if (m instanceof String && !"off".equals(m)) return new String[]{"", (String) m};
+        return null;
+    }
+
     static String chosenLine(Tessera.Tile t) {
         String choice = t.sub;
         if (choice == null || choice.isEmpty() || choice.equals("auto")) return null;
@@ -1242,6 +1341,27 @@ public final class TileView extends View {
      * head (the setpoint's digits, the watch face, then the headline); a card too low for that keeps the name small in
      * the top corner and the number under it, and the icon goes. The unit stands at the right in small letters.
      */
+    /** Faces of the Big numbers on this page, by their size, then by their entity: what each fits by itself. */
+    private final Map<String, Map<String, Float>> watchFaces = new HashMap<String, Map<String, Float>>();
+    private String watchFacesOf = "";
+
+    private float sharedFace(Tessera.Tile t, RectF b, float own) {
+        String page = layout.revision + "/" + this.page;
+        if (!page.equals(watchFacesOf)) {
+            watchFaces.clear();
+            watchFacesOf = page;
+        }
+        String size = Math.round(b.width()) + "x" + Math.round(b.height());
+        Map<String, Float> same = watchFaces.get(size);
+        if (same == null) watchFaces.put(size, same = new HashMap<String, Float>());
+        Float before = same.put(t.entity + "#" + t.slot, own);
+        float least = own;
+        for (float f : same.values()) least = Math.min(least, f);
+        // A tile that fits a smaller face than the others drew with: draw the page once more, so they follow it.
+        if (before == null || Math.abs(before - own) > 0.5f) postInvalidate();
+        return least;
+    }
+
     private void drawWatch(Canvas c, Tessera.Tile t, RectF b, float fs, int fg, int dim, int accent, boolean on, int pastel) {
         String[] vu = valueAndUnit(t);
         String value = vu[0], unit = vu[1];
@@ -1253,13 +1373,20 @@ public final class TileView extends View {
         float unitW = unit.isEmpty() ? 0 : Math.min(text.measureText(unit), w - 20);
         float unitGap = unitW > 0 ? unitW + 1.2f * u : 0, numberW = w - unitGap;
         boolean digits = value.matches("[-.,°%0-9]+");
-        float[] faces = digits ? new float[]{fs * 3.55f, fs * 2.1f, fs * 1.5f} : new float[]{fs * 2.1f, fs * 1.5f};
+        // The largest face that fits: for digits from the large one down in small steps (a number a digit longer is a
+        // little smaller, not a face smaller), then the smaller faces.
+        List<Float> faces = new ArrayList<Float>();
+        if (digits) for (float f = fs * 3.55f; f > fs * 2.1f; f *= 0.94f) faces.add(f);
+        faces.add(fs * 2.1f);
+        faces.add(fs * 1.5f);
         float face = 0;
         for (float f : faces) {
             text.setTypeface(light);
             text.setTextSize(f);
             if (header + gap + f * 1.17f <= h && text.measureText(value) <= numberW) { face = f; break; }
         }
+        // Big numbers of the same size on a page share the smallest face among them, so two side by side match.
+        if (face > 0) face = sharedFace(t, b, face);
         int ink = on ? fg : fg;
         if (face > 0) {
             float line = face * 1.17f, groupY = b.top + Math.max(0, (h - header - gap - line) / 2), valueY = groupY + header + gap;
@@ -1273,7 +1400,7 @@ public final class TileView extends View {
             text.setTextSize(label);
             text.setColor(fg);
             float tx = b.left + circle + 1.2f * u;
-            c.drawText(fit(t.name, b.right - tx), tx, cy + label * 0.36f, text);
+            line(c, t, true, t.name, tx, cy + label * 0.36f, b.right - tx);
             text.setTypeface(light);
             text.setTextSize(face);
             text.setColor(ink);
@@ -1293,7 +1420,7 @@ public final class TileView extends View {
         text.setTypeface(medium);
         text.setTextSize(small);
         text.setColor(dim);
-        c.drawText(fit(t.name, w), b.left, b.top + small, text);
+        line(c, t, true, t.name, b.left, b.top + small, w);
         float below = small * 1.17f + 0.3f * u, fitted = small;
         for (float f : new float[]{fs * 2.1f, fs * 1.5f, small}) {
             text.setTypeface(light);
@@ -1327,13 +1454,13 @@ public final class TileView extends View {
         text.setTypeface(medium);
         text.setTextSize(fs);
         text.setColor(fg);
-        c.drawText(fit(t.name, tw), tx, icy - fs * 0.12f, text);
+        line(c, t, true, t.name, tx, icy - fs * 0.12f, tw);
         String line = chosenLine(t);
         if (line == null) line = Style.stateLine(t);
         text.setTypeface(regular);
         text.setTextSize(fs * 0.86f);
         text.setColor(dim);
-        c.drawText(fit(line, tw), tx, icy + fs * 1.05f, text);
+        line(c, t, false, line, tx, icy + fs * 1.05f, tw);
         RectF g = new RectF(b.left, b.top + ic + 1.2f * u, b.right, b.bottom);
         if (g.height() < 2 * u) return;
         List<Double> v = samples(t);
@@ -1382,7 +1509,7 @@ public final class TileView extends View {
         text.setTypeface(medium);
         text.setTextSize(fs);
         text.setColor(fg);
-        c.drawText(fit(t.name.isEmpty() ? "Sun" : t.name, box.width()), box.left, box.top + fs, text);
+        line(c, t, true, t.name.isEmpty() ? "Sun" : t.name, box.left, box.top + fs, box.width());
         text.setTypeface(regular);
         text.setTextSize(fs * 0.85f);
         text.setColor(dim);
@@ -1914,7 +2041,8 @@ public final class TileView extends View {
     /** One segment per mode, the active one filled; heat and cool first, and "…" for what doesn't fit. */
     private void drawModes(Canvas c, final Tessera.Tile t, RectF band, float fs, boolean pastel) {
         boolean climate = t.domain().equals("climate");
-        List<Object> all = climate ? t.list("hvac_modes") : t.list("available_modes");
+        // A humidifier's modes only with its MODES feature (Tessera 0.4.107).
+        List<Object> all = climate ? t.list("hvac_modes") : feature(t, HUMIDIFIER_MODES) ? t.list("available_modes") : null;
         if (all == null) return;
         List<String> modes = new ArrayList<String>();
         for (String first : new String[]{"heat", "cool"}) if (all.contains(first)) modes.add(first);
@@ -2644,14 +2772,14 @@ public final class TileView extends View {
     private final Map<Integer, Boolean> vacuumTileMissing = new HashMap<Integer, Boolean>();
 
     /** A robot's larger tile (VacuumTile): its map asked for as the source vacuum:<entity> at the map's exact size. */
-    private void drawVacuumTile(Canvas c, final int index, final Tessera.Tile t, RectF box, float fs, int fg, int dim, int raised) {
+    private void drawVacuumTile(Canvas c, final int index, final Tessera.Tile t, RectF box, RectF tileRect, float fs, int fg, int dim, int raised) {
         VacuumTile vt = vacuumTiles.get(index);
         if (vt == null) {
             vt = new VacuumTile(getContext(), glyphs);
             vacuumTiles.put(index, vt);
         }
         final Tessera tessera = app.screen().tessera;
-        vt.draw(c, t, box, u, fs, mm(), fg, dim, raised, new VacuumTile.Host() {
+        vt.draw(c, t, box, tileRect, 2.4f * u, u, fs, mm(), fg, dim, raised, new VacuumTile.Host() {
             public void tap(RectF rr, Runnable run) {
                 Hit hit = new Hit(new RectF(rr));
                 hit.tap = run;
@@ -2664,6 +2792,12 @@ public final class TileView extends View {
             }
 
             public void openCard() { cardTile = index; }
+
+            public void openRooms() {
+                vacuum().follow(t);
+                vacuum().view = VacuumCard.ROOMS;
+                cardTile = index;
+            }
 
             public Bitmap map(String mapEntity, String mark, final int w, final int h, final int bg, final boolean dark) {
                 final String kind = "vtile:" + index;
@@ -3604,6 +3738,8 @@ public final class TileView extends View {
             // Fan and Swing, only for a device that has them (climate_card.h), each a row of its own.
             String[][] rows = {{"Fan", "fan_modes", "fan_mode", "climate.set_fan_mode"}, {"Swing", "swing_modes", "swing_mode", "climate.set_swing_mode"}};
             for (String[] row : rows) {
+                // Only with its feature in Home Assistant too (Tessera 0.4.106).
+                if (!feature(t, row[1].equals("fan_modes") ? CLIMATE_FAN_MODE : CLIMATE_SWING_MODE)) continue;
                 List<Object> list = t.list(row[1]);
                 if (list == null || list.isEmpty() || y + fs * 2.4f > body.bottom) continue;
                 // The row's name at its left, the choices beside it, so both rows fit under the modes.
@@ -4578,6 +4714,13 @@ public final class TileView extends View {
             public void run() { a.closePopup(); }
         };
         hits.add(beside);
+        if (a.ringing()) {
+            drawTimerRing(c, a, w, h, now);
+            return;
+        }
+        // Timers set by voice, under what it says: the nearest three.
+        java.util.List<Assist.Timer> timers = a.timers();
+        int timerLines = Math.min(3, timers.size());
         float pad = 5 * u, cw = Math.min(w * 0.86f, 130 * u);
         float disc = 13 * u;
         int phase = a.phase();
@@ -4588,7 +4731,8 @@ public final class TileView extends View {
         java.util.List<String> saidLines = wrapWords(said, cw - 2 * pad, big * 0.82f, regular);
         int most = Math.max(1, (int) ((h * 0.8f - disc - 3 * pad - heardLines * line) / big));
         int from = Math.max(0, saidLines.size() - most);
-        float ch = pad * 2 + disc + (heardLines > 0 ? 2.5f * u + heardLines * line : 0) + (saidLines.isEmpty() ? 0 : 2.5f * u + (saidLines.size() - from) * big);
+        float ch = pad * 2 + disc + (heardLines > 0 ? 2.5f * u + heardLines * line : 0) + (saidLines.isEmpty() ? 0 : 2.5f * u + (saidLines.size() - from) * big)
+                + (timerLines > 0 ? 2.5f * u + timerLines * line : 0);
         RectF card = new RectF((w - cw) / 2, (h - ch) / 2, (w + cw) / 2, (h + ch) / 2);
         fill.setColor(Style.CARD);
         c.drawRoundRect(card, 4 * u, 4 * u, fill);
@@ -4658,11 +4802,74 @@ public final class TileView extends View {
             text.setTextSize(big * 0.82f);
             text.setColor(Style.TEXT);
             for (int i = from; i < saidLines.size(); i++) c.drawText(saidLines.get(i), card.left + pad, y + big * 0.8f + (i - from) * big, text);
+            y += (saidLines.size() - from) * big + 2.5f * u;
+        }
+        for (int i = 0; i < timerLines; i++) {
+            Assist.Timer t = timers.get(i);
+            float ty = y + line * 0.8f + i * line;
+            glyphs.setColor(Style.BLUE);
+            glyphs.setTextSize(line * 0.85f);
+            c.drawText(Icons.glyph(VoiceAssistPlugin.TIMER), card.left + pad + line * 0.45f, ty, glyphs);
+            text.setTypeface(medium);
+            text.setTextSize(line * 0.78f);
+            text.setColor(Style.TEXT);
+            String time = Assist.clock(t.left());
+            float tx = card.left + pad + line * 1.2f;
+            c.drawText(time, tx, ty, text);
+            float nx = tx + text.measureText(time) + 2 * u;
+            text.setTypeface(regular);
+            text.setColor(Style.DIM);
+            c.drawText(fit(VoiceAssistPlugin.timerName(t.name()) + (t.active() ? "" : " · paused"), card.right - pad - nx), nx, ty, text);
         }
         text.setTypeface(regular);
         ui.postDelayed(new Runnable() {
             public void run() { invalidate(); }
         }, phase == Assist.LISTENING || phase == Assist.THINKING || phase == Assist.ANSWERING ? 50 : 500);
+    }
+
+    /** A finished timer: its name, a bell that swings, and a Stop key; a tap anywhere stops it (Assist.tapPopup). */
+    private void drawTimerRing(Canvas c, final Assist a, int w, int h, long now) {
+        float pad = 6 * u, cw = Math.min(w * 0.86f, 110 * u), disc = 20 * u, key = 12 * u;
+        float ch = pad * 3 + disc + 7 * u + key + 4 * u;
+        RectF card = new RectF((w - cw) / 2, (h - ch) / 2, (w + cw) / 2, (h + ch) / 2);
+        fill.setColor(Style.CARD);
+        c.drawRoundRect(card, 4 * u, 4 * u, fill);
+        Hit tap = new Hit(new RectF(card));
+        tap.tap = new Runnable() {
+            public void run() { a.tapPopup(); }
+        };
+        hits.add(tap);
+        float dx = card.centerX(), dy = card.top + pad + disc / 2;
+        float t = (float) (0.5 + 0.5 * Math.sin(now / 250.0));
+        line(Style.RED);
+        this.line.setAlpha((int) (80 + 140 * t));
+        c.drawCircle(dx, dy, disc / 2 + 1.5f * u + t * 1.5f * u, this.line);
+        this.line.setAlpha(255);
+        fill.setColor(Style.RED);
+        c.drawCircle(dx, dy, disc / 2, fill);
+        glyphs.setColor(0xFFFFFFFF);
+        glyphs.setTextSize(disc * 0.55f);
+        c.save();
+        c.rotate((float) (12 * Math.sin(now / 90.0)), dx, dy);
+        c.drawText(Icons.glyph(VoiceAssistPlugin.RINGS), dx, dy + disc * 0.2f, glyphs);
+        c.restore();
+        text.setTypeface(medium);
+        text.setTextSize(6.5f * u);
+        text.setColor(Style.TEXT);
+        text.setTextAlign(Paint.Align.CENTER);
+        float ty = dy + disc / 2 + pad + 5 * u;
+        c.drawText(fit(VoiceAssistPlugin.timerName(a.ringingName()) + " is done", cw - 2 * pad), dx, ty, text);
+        RectF stop = new RectF(card.left + pad, ty + 4 * u, card.right - pad, ty + 4 * u + key);
+        fill.setColor(Style.RED);
+        c.drawRoundRect(stop, key / 2, key / 2, fill);
+        text.setColor(0xFFFFFFFF);
+        text.setTextSize(5.5f * u);
+        c.drawText("Stop", stop.centerX(), stop.centerY() + 2 * u, text);
+        text.setTextAlign(Paint.Align.LEFT);
+        text.setTypeface(regular);
+        ui.postDelayed(new Runnable() {
+            public void run() { invalidate(); }
+        }, 50);
     }
 
     private void line(int colour) {

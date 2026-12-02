@@ -25,7 +25,11 @@ public final class Tessera {
             "screensaver", "saver_items", "saver_photos", "clock_faces", "saver_keys",
             "vacuum_card", "pictures", "live", "doorbell", "light_presets", "text_card", "calendar_detail", "vacuum_tile", "plugins",
             // Calls between screens (docs/CALLS.md): the list, ringing, and a call's voice both ways and the other's picture.
-            "call"};
+            "call",
+            // An emoji in a text comes as the icon that stands for it (Tessera 0.4.111), which Emoji turns back.
+            "text_icons",
+            // A weather tile of the coming hours (display "hourly", Tessera 0.4.111; without it the add-on sends "forecast").
+            "weather_hours"};
 
     /**
      * How many camera tiles this screen streams at once (the hello's caps.live_tiles): the tablet's own setting. The add-on
@@ -452,6 +456,27 @@ public final class Tessera {
     public synchronized long wantedAsk() { return wantedAsk; }
 
     public synchronized int wantedPage() { return wantedPage; }
+
+    /**
+     * show_page from Home Assistant with its text (page_protocol.h ask): a page's id, sixteen hex characters, opens that
+     * page and an id that is no page here opens nothing, never another page; a number, counted from one, a place as it
+     * always was (below 1 the first, past the last the last). False when it names no page.
+     */
+    public boolean showPage(String asked) {
+        String text = asked == null ? "" : asked.trim().toLowerCase(java.util.Locale.US);
+        if (text.matches("[0-9a-f]{16}")) {
+            int at = -1;
+            synchronized (this) {
+                for (int i = 0; i < layout.pages.size(); i++) if (text.equals(layout.pages.get(i).id.toLowerCase(java.util.Locale.US))) at = i;
+            }
+            if (at < 0) return false;
+            showPage(at + 1);
+            return true;
+        }
+        if (!text.matches("-?[0-9]{1,6}")) return false;
+        showPage(Integer.parseInt(text));
+        return true;
+    }
 
     /** show_page from Home Assistant, counted from one. */
     public void showPage(int page) {

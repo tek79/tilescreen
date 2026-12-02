@@ -136,7 +136,11 @@ final class Mic implements Voice.Uplink {
                     // an effect a driver refuses: the voice goes without it
                 }
             }
+            fixedEffects = effects;
         }
+
+        /** Opened with Android's effects (some drivers need them to give sound): they stay as they are. */
+        private final boolean fixedEffects;
 
         /**
          * 20 ms at 16 kHz into `out` (little-endian bytes); false when the input stopped giving sound. An input at 48 or
@@ -189,6 +193,43 @@ final class Mic implements Voice.Uplink {
                 at += step;
             }
             return true;
+        }
+
+        private boolean echoTried, echoOn;
+
+        /**
+         * Android's echo canceller on this recording, on or off (Interrupt by voice: while an answer plays, so the wake
+         * word and "stop" are heard over it). The wake word's recording starts without it, as the models were trained on
+         * plain sound; it is added the first time. False when it can't be had here: the driver has none, refuses it on
+         * this input, or it doesn't stay on.
+         */
+        boolean echo(boolean on) {
+            if (android.os.Build.VERSION.SDK_INT < 16) return false;
+            if (fixedEffects) return aec != null;
+            try {
+                if (aec == null) {
+                    if (echoTried) return false;
+                    echoTried = true;
+                    if (!AcousticEchoCanceler.isAvailable()) return false;
+                    aec = AcousticEchoCanceler.create(rec.getAudioSessionId());
+                    if (aec == null) return false;
+                }
+                if (on != echoOn) {
+                    if (aec.setEnabled(on) != android.media.audiofx.AudioEffect.SUCCESS) return false;
+                    echoOn = on;
+                }
+                return aec.getEnabled() == on;
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+
+        /** Whether the echo canceller takes this recording at all: switched on and off again once. */
+        boolean echoWorks() {
+            boolean wasOn = echoOn;
+            boolean ok = echo(true);
+            if (!wasOn) echo(false);
+            return ok;
         }
 
         void close() {

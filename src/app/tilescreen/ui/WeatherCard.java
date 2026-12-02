@@ -46,6 +46,8 @@ final class WeatherCard {
     private final android.content.Context context;
     /** The card's view: false daily, true hourly. */
     boolean hourly;
+    private Tessera.Tile cardOf;
+    private long cardDrawn;
 
     WeatherCard(android.content.Context context, TextPaint glyphs) {
         this.context = context;
@@ -163,6 +165,19 @@ final class WeatherCard {
      */
     boolean drawTile(Canvas c, Tessera.Tile t, RectF box, float fs, int fg, int dim, int track, boolean tall) {
         List<Day> days = days(t);
+        // Hourly forecast (Tessera 0.4.111, display "hourly"): the coming hours instead of the days, where there are.
+        List<Hour> next = "hourly".equals(t.display) ? nextHours(hours(t)) : new ArrayList<Hour>();
+        if (next.size() >= 2) {
+            if (tall) {
+                float head = Math.min(box.height() * 0.32f, fs * 3.6f);
+                drawHead(c, t, new RectF(box.left, box.top, box.right, box.top + head), fs, fg, dim, false);
+                drawHours(c, t, hours(t), new RectF(box.left, box.top + head + fs * 0.5f, box.right, box.bottom), fs, fg, dim, track);
+                return true;
+            }
+            float left = drawNow(c, t, box, fs, fg, dim);
+            drawHourColumns(c, next, new RectF(left, box.top, box.right, box.bottom), fs, fg, dim, track, 6);
+            return true;
+        }
         if (days.isEmpty()) return false;
         if (tall) {
             float head = Math.min(box.height() * 0.32f, fs * 3.6f);
@@ -170,7 +185,13 @@ final class WeatherCard {
             drawWeek(c, t, days, hours(t), new RectF(box.left, box.top + head + fs * 0.5f, box.right, box.bottom), fs, fg, dim, track, false);
             return true;
         }
-        // The weather now at the left: the condition's circle, the temperature and the word under it.
+        float left = drawNow(c, t, box, fs, fg, dim);
+        drawColumns(c, days, new RectF(left, box.top, box.right, box.bottom), fs, fg, dim, track, 5);
+        return true;
+    }
+
+    /** The weather now at the left of a one-row tile: the condition's circle, the temperature and the word under it; returns where the columns start. */
+    private float drawNow(Canvas c, Tessera.Tile t, RectF box, float fs, int fg, int dim) {
         float circle = Math.min(box.height() * 0.62f, fs * 3.2f);
         float cy = box.centerY();
         drawCircle(c, t, box.left + circle / 2, cy, circle);
@@ -189,9 +210,44 @@ final class WeatherCard {
         String cond = Style.words(t.state);
         float cw = Math.min(text.measureText(cond), fs * 6);
         c.drawText(TextUtils.ellipsize(cond, text, cw, TextUtils.TruncateAt.END).toString(), tx, cy + fs * 1.3f, text);
-        float left = tx + Math.max(tw, cw) + fs;
-        drawColumns(c, days, new RectF(left, box.top, box.right, box.bottom), fs, fg, dim, track, 5);
-        return true;
+        return tx + Math.max(tw, cw) + fs;
+    }
+
+    /** The hours from now on, at most a day. */
+    static List<Hour> nextHours(List<Hour> hours) {
+        int now = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        List<Hour> next = new ArrayList<Hour>();
+        for (Hour h : hours) if (h.at >= now && next.size() < 24) next.add(h);
+        return next;
+    }
+
+    /** Hour columns on a one-row tile: the time, the weather, the temperature (forecast_tile.h hourly, one row). */
+    private void drawHourColumns(Canvas c, List<Hour> hours, RectF r, float fs, int fg, int dim, int track, int most) {
+        float minW = fs * 2.8f;
+        int n = Math.max(1, Math.min(Math.min(hours.size(), most), (int) (r.width() / minW)));
+        float w = r.width() / n, lineH = fs * 1.15f, need = lineH * 3.4f;
+        float top = r.top + Math.max(0, (r.height() - need) / 2);
+        text.setTextAlign(Paint.Align.CENTER);
+        for (int i = 0; i < n; i++) {
+            Hour h = hours.get(i);
+            float x = r.left + w * i + w / 2;
+            if (i == 0) {
+                fill.setColor(track);
+                c.drawRoundRect(new RectF(x - w / 2 + 2, top - fs * 0.3f, x + w / 2 - 2, top + need), fs * 0.6f, fs * 0.6f, fill);
+            }
+            text.setTypeface(regular);
+            text.setTextSize(fs * 0.8f);
+            text.setColor(dim);
+            c.drawText(i == 0 ? "Now" : String.format(java.util.Locale.US, "%02d:00", h.at % 24), x, top + fs * 0.75f, text);
+            glyphs.setTextSize(fs * 1.5f);
+            glyphs.setColor(sky(h.cond));
+            c.drawText(Icons.sure(context, Icons.weather(h.cond)), x, top + lineH + fs * 1.2f, glyphs);
+            text.setTypeface(medium);
+            text.setTextSize(fs * 0.9f);
+            text.setColor(fg);
+            c.drawText(deg(h.temp), x, top + lineH * 2 + fs * 1.0f, text);
+        }
+        text.setTextAlign(Paint.Align.LEFT);
     }
 
     /** The card's head row: the circle, the name (or the condition), the temperature large at the end. */
@@ -405,14 +461,21 @@ final class WeatherCard {
         }
         List<Day> days = days(t);
         final List<Hour> hours = hours(t);
-        if (days.isEmpty()) return;
+        // A card opened from an hourly tile starts on the hours (Tessera 0.4.111).
+        long nowMs = android.os.SystemClock.uptimeMillis();
+        if (t != cardOf || nowMs - cardDrawn > 2000) hourly = "hourly".equals(t.display) && !hours.isEmpty();
+        cardOf = t;
+        cardDrawn = nowMs;
+        if (days.isEmpty() && !hourly) return;
         // Daily | Hourly, where there are hours.
         if (!hours.isEmpty()) {
             float kw = Math.min(fs * 5.5f, body.width() / 2), kh = fs * 2.0f;
             String[] names = {"Daily", "Hourly"};
             for (int i = 0; i < 2; i++) {
                 final boolean h = i == 1;
-                RectF k = new RectF(body.left + kw * i, y, body.left + kw * (i + 1) - fs * 0.3f, y + kh);
+                // Centred over the columns it changes (Tessera 0.4.111).
+                float kx = body.centerX() - kw + fs * 0.15f;
+                RectF k = new RectF(kx + kw * i, y, kx + kw * (i + 1) - fs * 0.3f, y + kh);
                 fill.setStyle(hourly == h ? Paint.Style.FILL : Paint.Style.STROKE);
                 fill.setStrokeWidth(Math.max(1, fs * 0.08f));
                 fill.setColor(hourly == h ? (fg & 0x00FFFFFF) | 0x26000000 : track);

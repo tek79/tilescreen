@@ -104,11 +104,12 @@ public final class Json {
 
     private String string() {
         i++;
+        icons = false;
         StringBuilder b = new StringBuilder();
         while (true) {
             char c = peek();
             i++;
-            if (c == '"') return b.toString();
+            if (c == '"') return icons ? Emoji.restore(b.toString()) : b.toString();
             if (c == '\\') {
                 char e = peek();
                 i++;
@@ -123,7 +124,9 @@ public final class Json {
                     case 't': b.append('\t'); break;
                     case 'u':
                         if (i + 4 > s.length()) throw new IllegalArgumentException("bad escape");
-                        b.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
+                        char u = (char) Integer.parseInt(s.substring(i, i + 4), 16);
+                        b.append(u);
+                        if (u >= '\uDB80' && u <= '\uDBBF') icons = true;
                         i += 4;
                         break;
                     default: throw new IllegalArgumentException("bad escape at " + i);
@@ -131,8 +134,12 @@ public final class Json {
             } else {
                 b.append(c);
             }
+            if (c >= '\uDB80' && c <= '\uDBBF') icons = true;
         }
     }
+
+    /** A string of the one being read holds an icon's character (plane 15): Emoji turns it back. */
+    private boolean icons;
 
     private Object number() {
         int start = i;

@@ -8,7 +8,7 @@ It is built for low-memory tablets such as the 5th-gen Fire 7 running LineageOS.
 view and no Home Assistant app inside it: a small native app draws the tiles itself. It should run
 on Android 4.2 and later.
 
-This guide covers version 0.25.6.
+This guide covers version 0.28.2.
 
 ## 1. Install it on the tablet
 
@@ -63,11 +63,36 @@ layout through restarts.
   standby off (Tessera 0.4.104).
 - **Long-press the title** at top left, or **swipe down from the top edge** (with Swipe between pages on), for the
   screen's settings page, as on a Tessera panel: Brightness, Night, Screen and This screen. A `screen.settings` tile
-  and Home Assistant's `esphome.<name>_open_settings` open it too.
+  and Home Assistant's `esphome.<name>_open_settings` open it too (its `page` as on Tessera's screens: the tablet has
+  its settings on one page, so any page opens it, and a negative page closes it and goes back to page 1).
 - **This screen → Tablet settings** opens this app's own settings: name, grid size, orientation, the screen shape
   reported to Tessera, the encryption key, a log, and a way out to Android's settings.
 - Tessera's alerts (`esphome.<name>_show_alert` and `_show_alert_choice`) and `_show_page` work.
-  So does `esphome.screen_alert` when an alert is answered.
+  So does `esphome.screen_alert` when an alert is answered. `_show_page` takes a page's **id** as well as its number
+  (Tessera 0.4.111): the sixteen characters of `page_list` in the screen's layout sensor, or the editor's **Id for
+  automations**. An id stays with its page when you reorder or remove pages; an id that is no page of the tablet opens
+  nothing. (An automation that gave a number keeps working.)
+- **Home Assistant's logbook** says where something was changed from: *"operated on Kitchen tablet, page Living room,
+  tile Lamp"* beside the change itself (Tessera 0.4.108). Repeats within five seconds, a slider's steps, give one line.
+- **Emoji** in names and texts (a 🎂 in a birthday's title, a tile called "☕ Coffee") show as emoji on Android 4.4 and
+  later. Since Tessera 0.4.111 the add-on sends a screen the icon that stands for an emoji it knows (about 200 of them)
+  and leaves every other emoji out; the tablet turns each such icon back into an emoji. Before Android 4.4, which has no
+  emoji, they are left out. Letters Tessera's screens don't carry (Greek, Chinese and the like) are left out by the
+  add-on for every screen, the tablet included.
+
+## Rolling text
+
+A tile's name or second line too long for its tile **rolls by** (Tessera 0.4.111): it waits two seconds at its start,
+then scrolls past slowly, round and round, and fades out at its ends instead of ending in "…".
+
+- **Per tile:** Tessera's tile settings, under Second line, have a switch for the name and one for the second line.
+- **Per tablet:** **Rolling text** (the settings page, under Screen, and its switch in Home Assistant) turns it off on
+  this tablet, for every tile: the lines end in "…" again.
+- It rolls only on the page itself: under a card, a popup, the settings or an alert the lines stand cut, and in standby
+  or under a screensaver they stand still at their start.
+- **What it costs:** only the rolling words are drawn again, about 25 times a second, on a layer of their own over the
+  tiles; the page itself is not. A page whose names all fit costs nothing. On a slow tablet, if the page stutters while
+  something rolls, switch Rolling text off there.
 
 ## Icon toggles
 
@@ -109,16 +134,18 @@ sensor should press Motion instead of Wake. The camera's motion (Screen camera) 
 An alert always wakes the screen.
 
 The clock on the screensaver has Tessera's faces: Digital, **Glass**, **Classic** and **Bauhaus**, with the
-look (dark, light, or following Dark mode), the numbers on Glass and the seconds hand chosen in Tessera's
-**Screensaver** card. Glass and Classic drift a millimetre along a slow circle every minute; Bauhaus changes
+look (dark, light, or following Dark mode), the numbers on Glass, the seconds hand and the **Minute hand** (off: the
+hour hand alone, and no seconds hand; Tessera 0.4.111) chosen in Tessera's **Screensaver** card. Glass and Classic drift a millimetre along a slow circle every minute; Bauhaus changes
 one square every minute and the whole picture every ten, and its clock moves with it.
 
 ### Android brightness
 
 Turn on **Android brightness** (on the screen's settings page or its switch in Home Assistant) and the app leaves the
 brightness to Android: its slider, or auto-brightness on a tablet with a light sensor (Display → Adaptive brightness).
-Tessera's **Brightness** is then not used. Awake, the brightness is always Android's; in standby it is Android's while
-the tablet is on its charger (the screensaver dims itself in a dark room), and the standby brightness on battery.
+Tessera's **Brightness** is then not used. Awake, the brightness is always Android's, also with **Use Android
+screensaver** on (since 0.27.0; before, Tessera's Brightness went in while awake then); in standby it is Android's while
+the tablet is on its charger (the screensaver dims itself in a dark room), and the standby brightness on battery. With
+Use Android screensaver, standby is Android's own screensaver, which sets its brightness itself.
 
 ### Screen off in standby on battery
 
@@ -143,7 +170,8 @@ Assistant, under Configuration). Turn it on to let Android handle sleep instead 
 - **Sleep** starts Android's screensaver right away. If it can't, the app tries again through root, and
   without a screensaver it turns the screen off.
 - **Wake** and every alert turn the glass on, end Android's screensaver, and bring the tiles back.
-- Normal brightness still sets the brightness while the screen is on, and Back to page 1 still works.
+- Normal brightness still sets the brightness while the screen is on, unless **Android brightness** is on, and Back
+  to page 1 still works.
 - The app keeps the tablet's processor and Wi-Fi awake, so Home Assistant can still reach it and wake it
   while Android has the screen off.
 
@@ -161,9 +189,9 @@ Auto-rotate is off, since Android 4.2 has no setting to tell the app otherwise. 
 camera tiles may update less often.
 
 Drawn: lights (with their colour, white shade and effects page: effect, palette, preset, speed and the like, and their presets; a light group's lamps on a page of their own behind the lamps key), switches, fans, input booleans, scenes, scripts and buttons (with when they last ran: "Last 14:05", "Yesterday 9:15 PM", "Never run", and "Running…" while a script runs), automations (a tap switches one on or off and a hold runs its actions, the other way round when the tile is set to run them), covers
-(open/stop/close, position, tilt), climate (−/+, the big two-row setpoint, the mode bar, and Fan and Swing on the card for a device that has them), humidifiers,
+(open/stop/close, position, tilt), climate (−/+, the big two-row setpoint, the mode bar, and Fan and Swing on the card for a device that has them, by Home Assistant's own features; its line *Cool · 19° · Now 22.5°*, or the parts chosen under the tile's Second line: Mode, Action, Set to and Now; the power key only where the device can be switched off and on), humidifiers (their modes where Home Assistant says it has them),
 calendars (every view of the tile, the full screen with Up next, Day, Week and Month, Free or busy, and a room's sign with its booking keys), sensors with the meter display (ring, tape, bar), sensors and binary sensors (their card shows the history of the last hour, day or week, a line for numbers and a timeline for states), numbers and selects, media players (volume and mute, playback keys,
-power and input in the card, the title, artist and album with the track's bar to drag to another moment, shuffle and repeat, its library behind the key at the top right), favourite tiles (a tap plays or pauses what the favourite holds), locks (a tap locks; a locked one unlocks on a second tap within five seconds, and the card's Unlock and Open door ask for theirs too, "Really open?"; a tile set to lock only never unlocks), robot vacuums (the keys the robot has on its tile, or on a tile two rows high its map, rooms or routines; its card with the map, cleaning by area, routines, and suction and mop), template tiles, alarm panels, timers, people, the sun (its rise and set, and the sun's path on a wide tile), weather (the forecast on a wide tile: the days beside the weather now, or on a taller one the week with its temperature through the hours; the card with Daily and Hourly), the
+power and input in the card, the title, artist and album with the track's bar to drag to another moment, shuffle and repeat, its library behind the key at the top right), favourite tiles (a tap plays or pauses what the favourite holds), locks (a tap locks; a locked one unlocks on a second tap within five seconds, and the card's Unlock and Open door ask for theirs too, "Really open?"; a tile set to lock only never unlocks), robot vacuums (the keys the robot has on its tile, or on a tile two rows high Tessera 0.4.111's calmer tile: a line at the bottom with the robot, its battery, its state and its keys, no Dock key while it is docked, and over it the map, the rooms as round icons, the routines as a list, or the map with the rooms, with how far a run is on the seam between; "By area" beside a map opens the card on its rooms; its card with the map, cleaning by area, routines, and suction and mop, where the cleaning mode now is), template tiles, alarm panels, timers, people, the sun (its rise and set, and the sun's path on a wide tile), weather (the forecast on a wide tile: the days beside the weather now, or on a taller one the week with its temperature through the hours; with Display **Hourly forecast** the coming hours instead; the card with Daily and Hourly, starting on the hours for an hourly tile), the
 clock tile (dial, analog, flip and digital), the energy card (live power from Home Assistant's Energy settings, moving dots or calm lines; a tap on a circle opens its sensor's history), "go to page" tiles, camera tiles set to **Live picture** (streaming when set to Live), players set to **Album cover**,
 people set to **Map**, a camera full size in its card, pastel tile colors, top bar items, multiple
 pages, hidden detail pages, custom tap actions, alerts, the doorbell, the screensaver (with a player's play and volume keys over its cover), and Tessera's screen settings.
@@ -307,17 +335,66 @@ top bar.
 
 - **Ask** by saying the wake phrase (with **Wake word** on), with a tap on the tile, or with **Ask the assistant** on the
   settings page. The tablet listens until Home Assistant hears the end of what you said, then thinks and answers on the
-  tablet's speaker. A tap while it runs stops it.
+  tablet's speaker. A tap while it runs stops it, the answer that plays included.
 - **A popup** comes over the screen while it listens, thinks and answers, with what it heard and the answer word by word
   as it is spoken. It stays 30 seconds after the answer; a tap beside it or its close key closes it sooner.
 - **Settings**, on the settings page (under Screen) and in Home Assistant: **Wake word**, **Wake phrase**, **Wake
   sound** (a short sound when it starts to listen), **Thinking sound** (a soft sound while Home Assistant works out the
-  answer) and **Show popup**.
+  answer), **Show popup**, **Interrupt by voice** and **Wake word sensitivity** (below).
 - In Home Assistant the tablet is a voice assistant device. Choose its **Assist pipeline** on its device page; speech
   to text, the conversation and text to speech are whatever that pipeline uses. When Home Assistant asks something
-  back, the tablet listens again. `assist_satellite.announce` plays on it too.
+  back, the tablet listens again. `assist_satellite.announce` plays on it too, and `assist_satellite.start_conversation`
+  says its message and then listens for your answer.
 
 A tablet without a working microphone doesn't offer the assistant.
+
+### Timers
+
+Say *"set a timer for 10 minutes"* or *"set an 8 minute timer called pasta"* (a name goes after the time; Home
+Assistant doesn't take *"set a pasta timer for 8 minutes"*): Home Assistant sets timers on the tablet
+that heard you, as on Home Assistant Voice. (Before 0.26.0 the tablet didn't claim timers, and Home Assistant answered
+that it can't set one there; a Tessera screen still does.) Ask *"how much time is left"*, pause, add time or cancel by
+voice too.
+
+- **Where it shows:** a timer has no entity in Home Assistant, so there is no tile to place for it. While one counts,
+  the **Assistant** tile and its top bar item show the countdown (the nearest timer; *+1* for each other), and the
+  popup lists up to three while it is open.
+- **When it finishes:** the screen wakes, a card says *Pasta timer is done* over everything, and a chime rings again
+  every few seconds on Android's **alarm** volume (so it sounds with the media volume down) until you tap the card or
+  its **Stop**, say **"stop"**, or say the wake phrase (with Wake word on). After 15 minutes it stops by itself.
+- Timers live in Home Assistant and on the tablet together: a tablet that restarts while one counts loses the
+  countdown, but still rings when Home Assistant says it finished.
+
+### Interrupt by voice
+
+As on Home Assistant Voice: with **Interrupt by voice** on,
+
+- **the wake phrase stops** whatever the assistant is doing: listening, thinking, an answer as it is spoken, or an
+  announcement. It doesn't start a new question; say it again for that.
+- **"stop" stops an answer or an announcement** once it has played a second. It isn't heard while the assistant
+  thinks (the wake phrase is for that), only while something plays.
+- A **ringing timer** stops by "stop" or the wake phrase whether Interrupt by voice is on or not: its chime is no
+  speech, so it can't stop itself.
+
+Both need **Wake word** on, as they are heard by the same recording.
+
+**Its default comes from the tablet.** A tablet hears its own answer from its own speaker; one that has no echo
+cancelling could hear a "stop" in its answer and cut itself off. So the first time the wake word listens, the tablet
+tries Android's echo canceller on its recording: where it takes, Interrupt by voice starts **on** and the canceller
+runs while something plays; where it doesn't, it starts **off**. The log says which (*voice: echo canceller attached* /
+*not available*, *voice: Interrupt by voice starts on*). Either way you can switch it.
+
+- **An answer that says "stop" itself** never listens for "stop": the tablet knows the words before they play. The wake
+  phrase still interrupts it.
+- On a tablet where answers cut themselves off, or where the wake phrase over an answer is hardly ever heard, switch it
+  off; a tap still stops.
+
+### Wake word sensitivity
+
+**Slightly sensitive** (the default) uses each wake word model's own setting, as before. **Moderately** and **Very
+sensitive** hear the phrase more readily, from further away or said more softly, at the price of more false wakes.
+Hey Jarvis's and Hey Mycroft's levels are Home Assistant Voice's for the same models; Okay Nabu's are the app's own, as
+Home Assistant Voice carries a newer Okay Nabu model than Tessera does.
 
 ### The wake word
 
@@ -643,6 +720,10 @@ on a desktop JVM against the real clients:
 - `test/alarm_test.py`, `test/call_test.py` and `test/assist_test.py` drive the alarm keypad, calls between screens and
   the voice assistant with the add-on's code and `aioesphomeapi`.
 - `test/doorbell_sound_test.py` rings with a stream of pictures and sound and drives the Sound key.
+- `test/emoji_table.py` writes core/Emoji.java's table from the add-on's own emoji list.
+- `test/voice_extras.py` (with `VOICE=1 PLAYER=<seconds>`) sends timer events and announcements, one that starts a
+  conversation, and replays "stop" and the wake phrase (`heard stop`, `heard wake`); `WakeMain stop` runs recordings
+  through the stop word.
 - `test/weather.py` (forecast tiles, the week and the card's Daily and Hourly), `test/runs.py` (a lock's second tap,
   automations, last-run lines), `test/media_card.py` (title, seek bar, shuffle and repeat), `test/lamps.py` (a light
   group's lamps, a climate card's Fan and Swing), `test/sun.py` (the sun path) and `test/thermo_tiles.py` (the dial's

@@ -26,6 +26,33 @@ public final class Assist implements EspDevice.VoiceListener {
     static final long LISTEN_MOST_MS = 15000;
     /** How long after the answer went to the speaker its words start anyway, when the player never says it plays. */
     static final long HEARD_AFTER_MS = 1500;
+    /** "Stop" is heard once an answer has played this long (Home Assistant Voice's activate_stop_word_once). */
+    static final long STOP_AFTER_MS = 1000;
+    /** A finished timer rings again this often, and stops by itself after this long (Home Assistant Voice: 15 min). */
+    static final long RING_EVERY_MS = 2500, RING_MOST_MS = 15 * 60000L;
+    // VoiceAssistantTimerEvent (api.proto).
+    static final int TIMER_STARTED = 0, TIMER_UPDATED = 1, TIMER_CANCELLED = 2, TIMER_FINISHED = 3;
+
+    /** A timer set by voice: Home Assistant says how long is left; the tablet counts on from there and rings it. */
+    public static final class Timer {
+        public final String id;
+        volatile String name = "";
+        volatile int total, leftAt;
+        volatile long at;
+        volatile boolean active;
+
+        Timer(String id) { this.id = id; }
+
+        public String name() { return name; }
+        public boolean active() { return active; }
+        public int total() { return total; }
+
+        /** Seconds left now: counting down while it runs, standing while it is paused. */
+        public int left() {
+            if (!active) return leftAt;
+            return (int) Math.max(0, leftAt - (now() - at) / 1000);
+        }
+    }
 
     /** The tablet's microphone, 16 kHz 16-bit mono in 20 ms parts, while a question listens. */
     public interface Microphone {
@@ -36,10 +63,14 @@ public final class Assist implements EspDevice.VoiceListener {
 
     public interface Sink { void part(byte[] pcm); }
 
-    /** The plugin's two sounds: when it starts to listen, and again and again while Assist thinks. */
+    /** The plugin's two sounds: when it starts to listen, and again and again while Assist thinks; and a timer's ring. */
     public interface Sounds {
         void wake();
         void thinking();
+        /** One round of a finished timer's ring (again every RING_EVERY_MS while it rings). */
+        void timer();
+        /** A ring that sounds stops. */
+        void timerStop();
     }
 
     private final EspDevice device;
@@ -57,6 +88,10 @@ public final class Assist implements EspDevice.VoiceListener {
     private volatile long answeredAt, listenedAt, speakAsked, speakFrom, closeAt, lastThinking, playedAt;
     private volatile boolean sawAnnouncing;
     private Thread ticker;
+    private final java.util.List<Timer> timers = new java.util.concurrent.CopyOnWriteArrayList<Timer>();
+    /** A finished timer's name while it rings ("" for one without a name), else null. */
+    private volatile String ringing;
+    private volatile long ringingSince, lastRing, lastSecond;
 
     public Assist(EspDevice device, EspDevice.MediaPlayer player, ScreenSettings settings, EspDevice.Logger log) {
         this.device = device;
@@ -77,6 +112,29 @@ public final class Assist implements EspDevice.VoiceListener {
     public boolean showingFailure() { return phase == FAILED && replyFresh(); }
     public String reply() { return answer; }
 
+    /** Timers set by voice that count now (or wait, paused), the nearest first. */
+    public java.util.List<Timer> timers() {
+        java.util.List<Timer> out = new java.util.ArrayList<Timer>(timers);
+        java.util.Collections.sort(out, new java.util.Comparator<Timer>() {
+            public int compare(Timer a, Timer b) {
+                if (a.active != b.active) return a.active ? -1 : 1;
+                return a.left() - b.left();
+            }
+        });
+        return out;
+    }
+
+    public boolean ringing() { return ringing != null; }
+    public String ringingName() { return ringing == null ? "" : ringing; }
+
+    /** "9:41", "1:02:05": seconds as a timer shows them. */
+    public static String clock(int seconds) {
+        int h = seconds / 3600, m = seconds / 60 % 60, sec = seconds % 60;
+        return h > 0 ? h + ":" + two(m) + ":" + two(sec) : m + ":" + two(sec);
+    }
+
+    private static String two(int n) { return n < 10 ? "0" + n : String.valueOf(n); }
+
     /** The answer as far as it is spoken: it grows at the pace of speech, whole once the speaker is done. */
     public String said() {
         String a = answer;
@@ -92,9 +150,13 @@ public final class Assist implements EspDevice.VoiceListener {
 
     // ----- what a finger does -----
 
-    /** A tap on the tile, the settings page's Ask now or the popup: ask now, or stop what runs. */
+    /** A tap on the tile, the settings page's Ask now or the popup: a ring stops; else ask now, or stop what runs. */
     public void ask() {
-        if (busy()) {
+        if (ringing != null) {
+            stopRinging("a tap");
+            return;
+        }
+        if (busy() || announcing) {
             stop();
             return;
         }
@@ -102,12 +164,54 @@ public final class Assist implements EspDevice.VoiceListener {
     }
 
     /**
-     * The wake word heard `phrase` (WakeWord): ask, as a tap would, with the phrase for Home Assistant. A question that
-     * already runs goes on (voice_assistant ignores a start while it runs).
+     * The wake word heard `phrase` (WakeWord), as on Home Assistant Voice: a ringing timer stops; a question that runs or
+     * an announcement that plays stops (Interrupt by voice); else it asks, as a tap would, with the phrase for Home
+     * Assistant.
      */
     public void wake(String phrase) {
-        if (busy() || !device.voiceReady()) return;
+        if (ringing != null) {
+            stopRinging("the wake word");
+            return;
+        }
+        if (busy() || announcing) {
+            if (!settings.assistInterrupt()) return;
+            log.log("assist: stopped by the wake word");
+            stop();
+            return;
+        }
+        if (!device.voiceReady()) return;
         start(phrase);
+    }
+
+    /** "Stop" was heard (only while stopWanted): a ring stops, or the answer that plays. */
+    public void stopWord() {
+        if (ringing != null) {
+            stopRinging("\"stop\"");
+            return;
+        }
+        if (!stopWanted()) return;
+        log.log("assist: stopped by \"stop\"");
+        stop();
+    }
+
+    /**
+     * Whether "stop" should be heard now: a timer rings, or (Interrupt by voice) an answer or an announcement has played
+     * a second, unless its own words say "stop", which the tablet's speaker could carry back to its microphone.
+     */
+    public boolean stopWanted() {
+        if (ringing != null) return true;
+        if (!settings.assistInterrupt()) return false;
+        boolean speaking = (phase == ANSWERING || announcing) && speakAsked != 0 && speakFrom != 0 && now() - speakFrom >= STOP_AFTER_MS;
+        return speaking && !saysStop(answer);
+    }
+
+    /** Whether the echo canceller helps now: something plays that the wake word or "stop" may be said over. */
+    public boolean echoWanted() {
+        return ringing != null || (settings.assistInterrupt() && (phase == ANSWERING || announcing) && speakAsked != 0);
+    }
+
+    static boolean saysStop(String s) {
+        return s != null && s.toLowerCase(java.util.Locale.US).contains("stop");
     }
 
     private void start(String phrase) {
@@ -131,25 +235,41 @@ public final class Assist implements EspDevice.VoiceListener {
         changed();
     }
 
+    /**
+     * Stops what runs, the answer that plays with it (ESPHome's request_stop stops the media player's announcement), and
+     * an announcement.
+     */
     public void stop() {
+        continueAfter = false;
         if (running) device.voiceStop();
         endStream();
         running = false;
-        if (phase == LISTENING || phase == THINKING) phase = IDLE;
+        if (speakAsked != 0 || announcing) {
+            EspDevice.MediaPlayer.Listener l = player.listener;
+            if (l != null) l.stopAnnouncement();
+            speakAsked = 0;
+        }
+        if (announcing) {
+            announcing = false;
+            device.announceFinished(true);
+        }
+        if (phase == LISTENING || phase == THINKING || phase == ANSWERING) phase = IDLE;
         changed();
     }
 
     /** The popup went (a tap beside it, its close key): what runs stops too. */
     public void closePopup() {
+        if (ringing != null) stopRinging("a tap");
         popup = false;
         closeAt = 0;
         if (busy()) stop();
         changed();
     }
 
-    /** A tap on the popup: stops what runs; once it is done, closes it. */
+    /** A tap on the popup: a ring stops; else what runs stops; once it is done, closes it. */
     public void tapPopup() {
-        if (busy()) stop();
+        if (ringing != null) stopRinging("a tap");
+        else if (busy() || announcing) stop();
         else closePopup();
     }
 
@@ -234,7 +354,7 @@ public final class Assist implements EspDevice.VoiceListener {
         changed();
     }
 
-    public void announce(String media, String text, String preannounce) {
+    public void announce(String media, String text, String preannounce, boolean startConversation) {
         // assist_satellite.announce: on the media player as an announcement, its words in the popup.
         log.log("assist: announcement");
         if (!text.isEmpty()) {
@@ -243,6 +363,7 @@ public final class Assist implements EspDevice.VoiceListener {
             heard = "";
             phase = ANSWERING;
             if (settings.assistShowPopup()) popup = true;
+            closeAt = 0;
         }
         String url = !media.isEmpty() ? media : preannounce;
         EspDevice.MediaPlayer.Listener l = player.listener;
@@ -254,12 +375,65 @@ public final class Assist implements EspDevice.VoiceListener {
         speakFrom = 0;
         sawAnnouncing = false;
         announcing = true;
+        // assist_satellite.start_conversation: once it was said, the tablet listens, as after a question back.
+        continueAfter = startConversation;
+        if (startConversation) {
+            log.log("assist: a conversation starts after it");
+            settings.wakeBy("the voice assistant");
+        }
         l.play(url, true);
         startTicker();
         changed();
     }
 
     private volatile boolean announcing;
+
+    public void timer(int type, String id, String name, int total, int left, boolean active) {
+        Timer t = null;
+        for (Timer x : timers) if (x.id.equals(id)) t = x;
+        if (type == TIMER_CANCELLED || type == TIMER_FINISHED) {
+            if (t != null) timers.remove(t);
+            String called = name.isEmpty() && t != null ? t.name : name;
+            log.log("assist: timer " + (called.isEmpty() ? "" : "\"" + called + "\" ") + (type == TIMER_FINISHED ? "finished" : "cancelled"));
+            if (type == TIMER_FINISHED) ring(called);
+        } else {
+            if (t == null) {
+                t = new Timer(id);
+                timers.add(t);
+            }
+            t.name = name;
+            t.total = total;
+            t.leftAt = left;
+            t.at = now();
+            t.active = active;
+            log.log("assist: timer " + (name.isEmpty() ? "" : "\"" + name + "\" ") + (type == TIMER_STARTED ? "set, " : "")
+                    + clock(left) + (active ? " left" : " left, paused"));
+        }
+        startTicker();
+        changed();
+    }
+
+    /** A finished timer: the screen wakes, the popup says so over anything, and it rings until stopped. */
+    private void ring(String name) {
+        ringing = name;
+        ringingSince = now();
+        lastRing = 0;
+        settings.wakeBy("a timer");
+        popup = true;
+        closeAt = 0;
+        startTicker();
+    }
+
+    /** A tap, the wake word, "stop" or fifteen minutes: the ring stops. */
+    public void stopRinging(String by) {
+        if (ringing == null) return;
+        ringing = null;
+        log.log("assist: the timer's ring stopped by " + by);
+        Sounds s = sounds;
+        if (s != null) s.timerStop();
+        if (popup && !busy()) closeAt = now() + POPUP_EMPTY_MS;
+        changed();
+    }
 
     // ----- inside -----
 
@@ -341,6 +515,23 @@ public final class Assist implements EspDevice.VoiceListener {
     private boolean tick() {
         long t = now();
         Sounds s = sounds;
+        if (ringing != null) {
+            if (t - ringingSince > RING_MOST_MS) stopRinging("fifteen minutes passing");
+            else if (s != null && t - lastRing >= RING_EVERY_MS) {
+                lastRing = t;
+                s.timer();
+            }
+        }
+        // A timer that counts and nothing else: once a second is enough for its countdown.
+        boolean active = busy() || popup || speakAsked != 0 || replyFresh() || ringing != null || announcing;
+        if (!active) {
+            if (timers.isEmpty()) return false;
+            if (t / 1000 != lastSecond) {
+                lastSecond = t / 1000;
+                changed();
+            }
+            return true;
+        }
         if (phase == THINKING && s != null && settings.assistThinkingSound() && t - lastThinking >= 900) {
             lastThinking = t;
             s.thinking();
@@ -367,14 +558,14 @@ public final class Assist implements EspDevice.VoiceListener {
             }
         }
         if (phase == ANSWERING && speakAsked == 0 && !running && !announcing && answeredAt != 0 && t - answeredAt > 8000) phase = IDLE;
-        if (popup && !busy() && phase != LISTENING && closeAt == 0)
+        if (popup && ringing == null && !busy() && phase != LISTENING && closeAt == 0)
             closeAt = t + (answer.isEmpty() && phase != FAILED ? POPUP_EMPTY_MS : POPUP_AFTER_MS);
         if (popup && closeAt != 0 && t >= closeAt) {
             popup = false;
             closeAt = 0;
         }
         changed();
-        return busy() || popup || speakAsked != 0 || replyFresh();
+        return busy() || popup || speakAsked != 0 || replyFresh() || ringing != null || !timers.isEmpty();
     }
 
     private void changed() {

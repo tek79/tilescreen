@@ -22,6 +22,24 @@ final class VoiceAssistPlugin extends PluginKit.Plugin {
 
     // Icons of the plugin (voice_assist.cpp): the assistant, listening, thinking, answering, the assistant that could not help.
     static final String ROBOT = "F06A9", LISTENING = "F036C", THINKING = "F01D8", ANSWERING = "F057E", FAILED = "F169F";
+    /** A timer set by voice (timer-outline), and one that rings (bell-ring). */
+    static final String TIMER = "F051B", RINGS = "F009E";
+
+    /** The nearest timer's countdown, "+1" for each other: "9:41 +1"; "" without one. */
+    static String countdown(Assist a) {
+        if (a == null) return "";
+        java.util.List<Assist.Timer> ts = a.timers();
+        if (ts.isEmpty()) return "";
+        Assist.Timer t = ts.get(0);
+        return Assist.clock(t.left()) + (t.active() ? "" : " paused") + (ts.size() > 1 ? " +" + (ts.size() - 1) : "");
+    }
+
+    /** "Pasta timer" / "Timer": a timer's name as the tile and the popup say it. */
+    static String timerName(String name) {
+        if (name == null || name.isEmpty()) return "Timer";
+        String n = Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        return n.toLowerCase(java.util.Locale.US).endsWith("timer") ? n : n + " timer";
+    }
 
     @Override
     String[] tiles() { return new String[]{"assist"}; }
@@ -91,17 +109,31 @@ final class VoiceAssistPlugin extends PluginKit.Plugin {
         String detail = "";
         if (a != null && phase == Assist.THINKING) detail = a.heard();
         else if (a != null && (phase == Assist.ANSWERING || a.replyFresh())) detail = a.reply();
+        // A timer set by voice: its countdown while nothing else goes on; one that rings, over all.
+        String glyph = icon(a);
+        int colour = tone(a, c.dim);
+        String count = countdown(a);
+        if (a != null && a.ringing()) {
+            glyph = RINGS;
+            colour = Style.RED;
+            status = timerName(a.ringingName()) + " is done";
+            detail = "Tap or say \u201Cstop\u201D";
+        } else if (!busy && !failed && !count.isEmpty()) {
+            glyph = TIMER;
+            colour = Style.BLUE;
+            status = count;
+            if (detail.isEmpty()) detail = timerName(a.timers().get(0).name());
+        }
         RectF b = c.box;
         boolean wide = b.width() > b.height() * 1.5f;
         float iconSize = Math.min(b.height() * 0.42f, c.fs * 2.6f);
-        int colour = tone(a, c.dim);
         float statusSize = c.fs * 1.15f;
         while (statusSize > c.fs * 0.8f && c.width(status, statusSize, c.medium) > (wide ? b.width() - iconSize * 1.4f : b.width())) statusSize -= 1;
         if (wide) {
             float ix = b.left + iconSize / 2, cy = b.centerY();
             c.glyphs.setColor(colour);
             c.glyphs.setTextSize(iconSize);
-            c.c.drawText(Icons.glyph(icon(a)), ix, cy + iconSize * 0.36f, c.glyphs);
+            c.c.drawText(Icons.glyph(glyph), ix, cy + iconSize * 0.36f, c.glyphs);
             float tx = b.left + iconSize * 1.4f, tw = b.right - tx;
             int lines = detail.isEmpty() ? 0 : Math.max(1, Math.min(3, (int) ((b.height() - statusSize * 1.4f) / (c.fs * 1.25f))));
             float top = cy - (statusSize * 1.3f + lines * c.fs * 1.25f) / 2;
@@ -113,11 +145,12 @@ final class VoiceAssistPlugin extends PluginKit.Plugin {
             float top = b.top + Math.max(0, (b.height() - iconSize - statusSize * 1.3f - lines * c.fs * 1.25f) / 2);
             c.glyphs.setColor(colour);
             c.glyphs.setTextSize(iconSize);
-            c.c.drawText(Icons.glyph(icon(a)), b.centerX(), top + iconSize * 0.86f, c.glyphs);
+            c.c.drawText(Icons.glyph(glyph), b.centerX(), top + iconSize * 0.86f, c.glyphs);
             c.words(c.fit(status, b.width(), c.text), b.centerX(), top + iconSize + statusSize, statusSize, c.ink, c.medium, Paint.Align.CENTER);
             drawLines(c, detail, b.centerX(), top + iconSize + statusSize * 1.3f, b.width(), lines, Paint.Align.CENTER);
         }
-        if (busy) c.host.redraw(250);
+        if (busy || (a != null && a.ringing())) c.host.redraw(250);
+        else if (!count.isEmpty()) c.host.redraw(1000);
         return true;
     }
 
@@ -165,11 +198,22 @@ final class VoiceAssistPlugin extends PluginKit.Plugin {
         Assist a = assist();
         if (a == null) return out;
         int phase = a.phase();
-        if (a.busy() || phase == Assist.LISTENING || phase == Assist.THINKING || phase == Assist.ANSWERING || a.showingFailure()) {
+        if (a.ringing()) {
+            out.shown = true;
+            out.icon = RINGS;
+            out.words = timerName(a.ringingName()) + " is done";
+            out.color = Style.RED;
+        } else if (a.busy() || phase == Assist.LISTENING || phase == Assist.THINKING || phase == Assist.ANSWERING || a.showingFailure()) {
             out.shown = true;
             out.icon = icon(a);
             out.words = word(a);
             out.color = tone(a, 0);
+        } else if (!countdown(a).isEmpty()) {
+            // A timer set by voice counts: the top bar shows it, as the bar's busy item.
+            out.shown = true;
+            out.icon = TIMER;
+            out.words = countdown(a);
+            out.color = 0;
         }
         return out;
     }

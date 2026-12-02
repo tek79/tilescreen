@@ -48,6 +48,7 @@ public final class MainActivity extends Activity implements Screen.Ui, ScreenSet
     private boolean swallowing;
     private Lift lift;
     private boolean lastAndroid, lastDimmed, resumed;
+    private app.tilescreen.ui.RollLayer rolls;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -90,6 +91,10 @@ public final class MainActivity extends Activity implements Screen.Ui, ScreenSet
         widgets.setVisibility(View.GONE);
         FrameLayout root = new FrameLayout(this);
         root.addView(view);
+        // Rolling text: its own layer right over the tiles, under the widgets, the screensaver and the dark cover.
+        rolls = new app.tilescreen.ui.RollLayer(this);
+        view.rollLayer(rolls);
+        root.addView(rolls);
         root.addView(widgets);
         root.addView(saver);
         root.addView(dark);
@@ -137,6 +142,7 @@ public final class MainActivity extends Activity implements Screen.Ui, ScreenSet
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (rolls != null) rolls.moving(!lastDimmed);
         app.screen().screenSettings.seen();
         immersive();
         Screen s = app.screen();
@@ -177,6 +183,7 @@ public final class MainActivity extends Activity implements Screen.Ui, ScreenSet
     protected void onPause() {
         super.onPause();
         resumed = false;
+        if (rolls != null) rolls.moving(false);
         // Another app or an alarm in front: the backlight as Android has it, so an alarm that rings at night brightness
         // 0 isn't rung on a dark glass. (The window's own brightness leaves with the window; only root's write stays.)
         // Not with Use Android screensaver: its screensaver has just covered the app and sets the panel itself.
@@ -625,6 +632,7 @@ public final class MainActivity extends Activity implements Screen.Ui, ScreenSet
                 lastLevel = level;
                 lastAndroid = android;
                 lastDimmed = dimmed;
+                if (rolls != null) rolls.moving(!dimmed && resumed);
                 brightnessFor(android, level);
                 // Lift to wake listens only while the screen is dimmed.
                 lift.listen(dimmed && app.screen().screenSettings.liftWake());

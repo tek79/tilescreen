@@ -41,7 +41,7 @@ public final class EspDevice {
             LIST_BINARY_SENSOR = 12, BINARY_SENSOR_STATE = 21,
             LIST_CAMERA = 43, CAMERA_IMAGE = 44, CAMERA_IMAGE_REQ = 45,
             // ESPHome's voice assistant (api.proto): Home Assistant's Assist pipeline with this screen as its satellite.
-            VA_SUBSCRIBE = 89, VA_REQUEST = 90, VA_RESPONSE = 91, VA_EVENT = 92, VA_AUDIO = 106,
+            VA_SUBSCRIBE = 89, VA_REQUEST = 90, VA_RESPONSE = 91, VA_EVENT = 92, VA_AUDIO = 106, VA_TIMER = 115,
             VA_ANNOUNCE = 119, VA_ANNOUNCE_FINISHED = 120, VA_CONFIG_REQ = 121, VA_CONFIG_RESP = 122, VA_SET_CONFIG = 123;
 
     public static final int API_MAJOR = 1, API_MINOR = 12;
@@ -414,6 +414,8 @@ public final class EspDevice {
             void volume(float volume);
             /** A link to play; `announcement` plays over the music, which goes on after it. */
             void play(String url, boolean announcement);
+            /** The announcement that plays stops (an answer stopped by a tap or by voice); the music goes on. */
+            void stopAnnouncement();
         }
         public Listener listener;
         private volatile int playerState = IDLE;
@@ -444,7 +446,15 @@ public final class EspDevice {
 
         int stateType() { return MEDIA_PLAYER_STATE; }
 
-        Pb.Out state() { return new Pb.Out().key(1, key()).varint(2, playerState).flt(3, volume).bool(4, muted); }
+        /**
+         * Home Assistant hears "playing" while an announcement plays, as ESPHome's own API says it: its ESPHome
+         * integration has no state for ANNOUNCING and logged an error for every spoken answer. The tablet keeps
+         * ANNOUNCING for itself (playerState, Assist).
+         */
+        Pb.Out state() {
+            int shown = playerState == ANNOUNCING ? PLAYING : playerState;
+            return new Pb.Out().key(1, key()).varint(2, shown).flt(3, volume).bool(4, muted);
+        }
 
         void command(List<Pb.Field> f) {
             Listener l = listener;
@@ -543,8 +553,16 @@ public final class EspDevice {
         void response(boolean error);
         /** A pipeline event (VoiceAssistantEvent: RUN_START 1 ... ERROR 0, INTENT_PROGRESS 100) and its data. */
         void event(int type, Map<String, String> data);
-        /** assist_satellite.announce: play `preannounce` then `media`; finished() says it played. */
-        void announce(String media, String text, String preannounce);
+        /**
+         * assist_satellite.announce: play `preannounce` then `media`; finished() says it played. `startConversation`
+         * (assist_satellite.start_conversation): listen for the answer after it.
+         */
+        void announce(String media, String text, String preannounce, boolean startConversation);
+        /**
+         * A timer set by voice (VoiceAssistantTimerEventResponse): `type` STARTED 0, UPDATED 1, CANCELLED 2, FINISHED 3;
+         * the device counts it and rings it.
+         */
+        void timer(int type, String id, String name, int totalSeconds, int secondsLeft, boolean active);
         /** Home Assistant took or let go of this screen as its satellite. */
         void subscribed(boolean on);
     }
@@ -1135,10 +1153,19 @@ public final class EspDevice {
                     if (l != null) l.event(t == null ? 0 : (int) t.varint, data);
                     return true;
                 }
-                case VA_ANNOUNCE: {
-                    Pb.Field media = Pb.first(f, 1), text = Pb.first(f, 2), pre = Pb.first(f, 3);
+                case VA_TIMER: {
+                    Pb.Field kind = Pb.first(f, 1), tid = Pb.first(f, 2), tname = Pb.first(f, 3), total = Pb.first(f, 4),
+                            left = Pb.first(f, 5), running = Pb.first(f, 6);
                     VoiceListener l = voiceListener;
-                    if (l != null) l.announce(media == null ? "" : media.text(), text == null ? "" : text.text(), pre == null ? "" : pre.text());
+                    if (l != null && tid != null) l.timer(kind == null ? 0 : (int) kind.varint, tid.text(), tname == null ? "" : tname.text(),
+                            total == null ? 0 : (int) total.varint, left == null ? 0 : (int) left.varint, running != null && running.varint != 0);
+                    return true;
+                }
+                case VA_ANNOUNCE: {
+                    Pb.Field media = Pb.first(f, 1), text = Pb.first(f, 2), pre = Pb.first(f, 3), talk = Pb.first(f, 4);
+                    VoiceListener l = voiceListener;
+                    if (l != null) l.announce(media == null ? "" : media.text(), text == null ? "" : text.text(), pre == null ? "" : pre.text(),
+                            talk != null && talk.varint != 0);
                     else send(VA_ANNOUNCE_FINISHED, new Pb.Out().bool(1, false));
                     return true;
                 }

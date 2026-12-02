@@ -60,6 +60,10 @@ micro_wake_word model collection (https://github.com/esphome/micro-wake-word-mod
   Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0), which covers the trained model weights
   and their manifests.
 
+assets/wake/stop.tflite: the microWakeWord "stop" model (v2) by Kevin Ahrendt, from the microWakeWord project's
+"stop" release (https://github.com/kahrendt/microWakeWord/releases/tag/stop), unchanged, Apache License, Version 2.0;
+Home Assistant Voice uses the same model.
+
 core/MicroFrontend.java and core/MicroTables.java are a Java port of TensorFlow Lite Micro's audio microfrontend
 (tensorflow/lite/experimental/microfrontend), Copyright The TensorFlow Authors, Apache License 2.0, and of the 16-bit
 fixed-point FFT of kissfft v1.3.0, Copyright (c) 2003-2010 Mark Borgerding, BSD 3-Clause License:
