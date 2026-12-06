@@ -349,6 +349,7 @@ public class RenderMain {
         Path cmd = Paths.get("/tmp/ts-cmd");
         while (true) {
             Thread.sleep(50);
+            android.os.Handler.due();
             if (!Files.exists(cmd)) continue;
             String line = new String(Files.readAllBytes(cmd), "UTF-8").trim();
             Files.delete(cmd);

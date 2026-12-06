@@ -1,6 +1,7 @@
 """Tessera 0.4.105-0.4.111 on the tablet (0.27.0): hourly weather tiles (display "hourly"), a thermostat's line
 (Automatic, chosen parts, -/+), a device without a temperature to set, and emoji in names (text_icons)."""
-import asyncio, json, sys
+import asyncio
+import time, json, sys
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, "/tmp/tessera-ha/screen_manager/app")
 sys.path.insert(0, "/home/claude/tilescreen/test")
@@ -47,7 +48,7 @@ async def main():
     compiled = compile_tiles(record["layout"], grid)
     clim = lambda st, act, cur, tgt, feats, modes: {"state": st, "attributes": {"hvac_action": act, "current_temperature": cur,
         **({"temperature": tgt} if tgt is not None else {}), "supported_features": feats, "hvac_modes": modes,
-        "fan_modes": ["auto", "low", "high"], "fan_mode": "auto", "min_temp": 10, "max_temp": 30, "target_temp_step": 0.5}}
+        "fan_modes": ["auto", "low", "high"], "fan_mode": "auto", "min_temp": 10, "max_temp": 30, "target_temp_step": 0.1}}
     states = {"weather.home": STATE,
               "climate.living": clim("cool", "cooling", 22.5, 19, 1 | 8 | 128 | 256, ["off", "cool", "heat"]),
               "climate.office": clim("heat", "idle", 20.5, 21, 1 | 128, ["off", "heat"]),
@@ -64,8 +65,16 @@ async def main():
     print("names:", [v["name"].encode("unicode_escape") for v in values])
     region = {"clock_24h": True, "numbers": "english", "group_min": 1, "percent_space": False, "keepalive": 30}
     print("sync:", await sender.synchronize("text.kitchen_fire_tile_settings", record, region, values, [[{"k": "clock"}]]), sender.phase)
+    calls = []
+    cli.subscribe_service_calls(lambda c: calls.append((round(time.monotonic(), 2), c.service, dict(c.data))))
     for line in sys.argv[2:]:
-        await command(line, wait=1.0)
+        # "fast tap x y": the next command follows in 0.15 s, as quick taps do.
+        if line.startswith("fast "):
+            await command(line[5:], wait=0.15)
+        else:
+            await command(line, wait=1.0)
+    for c in calls:
+        print("  call:", c)
     await cli.disconnect()
 
 asyncio.run(main())
