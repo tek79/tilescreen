@@ -76,6 +76,71 @@ public final class TileView extends View {
         long until;
     }
 
+    /**
+     * A -/+ edit (Tessera's edit_value, runtime_tiles.h): each tap moves the number on the glass at once; once the finger
+     * has rested EDIT_REST_MS the value goes to Home Assistant as one call, and the glass keeps it until Home Assistant
+     * reports it, or EDIT_HOLD_MS at most. Before 0.28.3 each tap sent the reported value plus one step, so quick taps
+     * before Home Assistant answered sent the same number again.
+     */
+    private static final class Edit {
+        Tessera.Tile tile;
+        String domain, field;
+        boolean range, sent;
+        double value, step;
+        long since;
+    }
+
+    private static final long EDIT_REST_MS = 700, EDIT_HOLD_MS = 10000;
+    private final Map<String, Edit> edits = new HashMap<String, Edit>();
+
+    /** What the -/+ shows for `field` of `t`: a running edit's value, else what Home Assistant reported. */
+    private double edited(Tessera.Tile t, String field, double reported) {
+        Edit e = edits.get(t.entity + "/" + field);
+        if (e == null) return reported;
+        long now = SystemClock.uptimeMillis();
+        if (e.sent && (Math.abs(reported - e.value) < e.step / 2 || now - e.since > EDIT_HOLD_MS)) {
+            // Home Assistant has it (or never will): the reported value again.
+            edits.remove(t.entity + "/" + field);
+            return reported;
+        }
+        return e.value;
+    }
+
+    /** A tap on - or +: the number moves at once; the call follows once the finger rests. */
+    private void bump(final Tessera.Tile t, String domain, String field, boolean range, double from, double step, double lo, double hi, int dir) {
+        String key = t.entity + "/" + field;
+        Edit e = edits.get(key);
+        if (e == null || e.sent) {
+            e = new Edit();
+            e.value = from;
+            edits.put(key, e);
+        }
+        e.tile = t;
+        e.domain = domain;
+        e.field = field;
+        e.range = range;
+        e.step = step;
+        double v = Math.round((e.value + dir * step) / step) * step;
+        e.value = Math.max(lo, Math.min(hi, Math.round(v * 1000) / 1000.0));
+        e.sent = false;
+        e.since = SystemClock.uptimeMillis();
+        final Edit mine = e;
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                if (mine.sent || SystemClock.uptimeMillis() - mine.since < EDIT_REST_MS) return;
+                mine.sent = true;
+                mine.since = SystemClock.uptimeMillis();
+                if (mine.domain.equals("climate")) setpoint(mine.tile, mine.field, mine.value);
+                else step(mine.tile, mine.domain, mine.range, mine.value);
+                // Drawn again when the hold runs out, in case Home Assistant never reports it.
+                ui.postDelayed(new Runnable() {
+                    public void run() { invalidate(); }
+                }, EDIT_HOLD_MS + 100);
+            }
+        }, EDIT_REST_MS + 20);
+        invalidate();
+    }
+
     private final App app;
     private final Host host;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -1735,7 +1800,8 @@ public final class TileView extends View {
         final double lo = orElse(t.number("min_temp"), 5), hi = orElse(t.number("max_temp"), 35);
         Double target = t.number("temperature");
         final boolean range = target == null && t.number("target_temp_high") != null;
-        final double now = target != null ? target : orElse(t.number(range ? "target_temp_high" : "temperature"), 20);
+        final double now = edited(t, range ? "target_temp_high" : "temperature",
+                target != null ? target : orElse(t.number(range ? "target_temp_high" : "temperature"), 20));
         String label = range ? Style.number(t.number("target_temp_low")) + "–" + Style.number(now) + Style.degree(t)
                 : Style.number(now) + Style.degree(t);
         float bs = Math.min(area.height() * 0.62f, fs * 3.0f);
@@ -1770,10 +1836,10 @@ public final class TileView extends View {
         final String field = range ? "target_temp_high" : "temperature";
         Hit m = new Hit(minus), p = new Hit(plus);
         m.tap = new Runnable() {
-            public void run() { setpoint(t, field, Math.max(lo, now - step)); }
+            public void run() { bump(t, "climate", field, range, now, step, lo, hi, -1); }
         };
         p.tap = new Runnable() {
-            public void run() { setpoint(t, field, Math.min(hi, now + step)); }
+            public void run() { bump(t, "climate", field, range, now, step, lo, hi, 1); }
         };
         hits.add(m);
         hits.add(p);
@@ -1938,8 +2004,10 @@ public final class TileView extends View {
             boolean climate = d.equals("climate"), humid = d.equals("humidifier");
             final double step = climate ? orElse(t.number("target_temp_step"), "°F".equals(t.text("temperature_unit")) ? 1 : 0.5)
                     : humid ? 1 : orElse(t.number("step"), 1);
-            final double now = climate ? orElse(t.number("temperature"), orElse(t.number("target_temp_high"), 20))
-                    : humid ? orElse(t.number("humidity"), 50) : orElse(numberState(t), 0);
+            final boolean range0 = climate && t.number("temperature") == null;
+            final String field = climate ? (range0 ? "target_temp_high" : "temperature") : humid ? "humidity" : "value";
+            final double now = edited(t, field, climate ? orElse(t.number("temperature"), orElse(t.number("target_temp_high"), 20))
+                    : humid ? orElse(t.number("humidity"), 50) : orElse(numberState(t), 0));
             final double lo = climate ? orElse(t.number("min_temp"), 5) : humid ? orElse(t.number("min_humidity"), 0) : orElse(t.number("min"), 0);
             final double hi = climate ? orElse(t.number("max_temp"), 35) : humid ? orElse(t.number("max_humidity"), 100) : orElse(t.number("max"), 100);
             String label = Style.number(now) + (climate ? Style.degree(t) : humid ? "%" : "");
@@ -1958,10 +2026,10 @@ public final class TileView extends View {
             final String dom = d;
             Hit m = new Hit(minus), p = new Hit(plus);
             m.tap = new Runnable() {
-                public void run() { step(t, dom, range, Math.max(lo, now - step)); }
+                public void run() { bump(t, dom, field, range, now, step, lo, hi, -1); }
             };
             p.tap = new Runnable() {
-                public void run() { step(t, dom, range, Math.min(hi, now + step)); }
+                public void run() { bump(t, dom, field, range, now, step, lo, hi, 1); }
             };
             hits.add(m);
             hits.add(p);
