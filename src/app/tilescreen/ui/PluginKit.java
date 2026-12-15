@@ -226,7 +226,7 @@ final class PluginKit {
     }
 
     static String dateText(long epochSeconds) {
-        return new java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(new java.util.Date(epochSeconds * 1000));
+        return new java.text.SimpleDateFormat("EEE d MMM", Lang.locale()).format(new java.util.Date(epochSeconds * 1000));
     }
 
     /** Whole days from today to the day of `epochSeconds` on this tablet's calendar. */

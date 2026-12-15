@@ -441,7 +441,7 @@ final class CalendarCard {
                 continue;
             }
             if (newDay) {
-                words(c, dayName(d, day).toUpperCase(Locale.getDefault()), r.left, y + fs * 1.0f, fs * 0.75f, muted, medium, Paint.Align.LEFT);
+                words(c, dayName(d, day).toUpperCase(Lang.locale()), r.left, y + fs * 1.0f, fs * 0.75f, muted, medium, Paint.Align.LEFT);
                 y += headH;
                 lastDay = day;
             }

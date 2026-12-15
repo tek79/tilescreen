@@ -8,7 +8,7 @@ It is built for low-memory tablets such as the 5th-gen Fire 7 running LineageOS.
 view and no Home Assistant app inside it: a small native app draws the tiles itself. It should run
 on Android 4.2 and later.
 
-This guide covers version 0.28.3.
+This guide covers version 0.29.1.
 
 ## 1. Install it on the tablet
 
@@ -80,6 +80,20 @@ layout through restarts.
   emoji, they are left out. Letters Tessera's screens don't carry (Greek, Chinese and the like) are left out by the
   add-on for every screen, the tablet included.
 
+## Language
+
+**Language** (the settings page, and its select in Home Assistant, so every tablet can be set from there) chooses the
+language of the states on tiles and cards (On, Heat, Partly cloudy, Locked, a door's Open and Closed), a thermostat's
+modes, fan and swing, the alarm's and the lock's keys, and the dates and day names: one of Tessera's languages (Deutsch,
+English, English (UK), Español, Français, Magyar, Italiano, Nederlands, Polski, Português, Русский), or **Automatic**, the
+tablet's own Android language. The words are Tessera's own translations, the ones its screens draw.
+
+The tablet tells Tessera its language (the "Screen language" sensor), and the words Tessera sends come in it too: Home
+Assistant's word for a sensor's or a select's state, a player's and a vacuum's states, durations, subtitles and alerts.
+Choose the language set in Tessera (Settings, Language & region, which follows Home Assistant's): a tablet in another
+language makes Tessera offer it a language update, as it does for its own screens. The rest of the app's own words
+(the settings page, the card's buttons) stay English.
+
 ## Rolling text
 
 A tile's name or second line too long for its tile **rolls by** (Tessera 0.4.111): it waits two seconds at its start,
@@ -133,10 +147,18 @@ passed without motion, so someone walking away from the screen doesn't light it 
 sensor should press Motion instead of Wake. The camera's motion (Screen camera) and Lift to wake follow the same rule.
 An alert always wakes the screen.
 
-The clock on the screensaver has Tessera's faces: Digital, **Glass**, **Classic** and **Bauhaus**, with the
-look (dark, light, or following Dark mode), the numbers on Glass, the seconds hand and the **Minute hand** (off: the
-hour hand alone, and no seconds hand; Tessera 0.4.111) chosen in Tessera's **Screensaver** card. Glass and Classic drift a millimetre along a slow circle every minute; Bauhaus changes
-one square every minute and the whole picture every ten, and its clock moves with it.
+The clock on the screensaver has Tessera's faces: Digital, **Glass**, **Classic** and **Bauhaus**, and since 0.29.0
+the faces of Tessera 0.4.117's clock library over the whole glass: **Dots**, **Stack**, **Ring**, **Fan**, **Sun** (the
+day's light from Home Assistant's sun along the edge), **Words** (a word clock, in Dutch on a Dutch tablet), **LCD**,
+**Wandering hour**, **One dot** and **Pride**. The look (dark, light, or following Dark mode), the numbers on Glass, the
+seconds hand and the **Minute hand** (off: the hour hand alone, and no seconds hand; a library face is then drawn for its
+ten minutes) are chosen in Tessera's **Screensaver** card.
+
+The faces stand still in the middle of the glass, as on Tessera since 0.4.117 (Bauhaus still changes one square every
+minute and the whole picture every ten). **Shift the screensaver** (the settings page, under Standby, and its switch in
+Home Assistant; off by default) moves the clock faces and the flip clock a millimetre along a slow circle every minute,
+as before 0.29.0. The LCD screens of tablets don't burn in the way OLED screens can; some older LCD panels can keep a
+faint ghost of a picture that stood for many hours, which goes away again. Turn it on if you see that.
 
 ### Android brightness
 
@@ -188,11 +210,28 @@ the status bar and dims the navigation bar instead. And landscape and portrait t
 Auto-rotate is off, since Android 4.2 has no setting to tell the app otherwise. Old tablets are slow too, so live
 camera tiles may update less often.
 
+Since 0.29.0 a tile's card has Tessera's capsule top bar (the icon, the name and its state, and round keys, in one rounded
+bar), and a sensor's graph on a tile is a smooth trend over one light tone that fades in and out at its sides.
+
 Drawn: lights (with their colour, white shade and effects page: effect, palette, preset, speed and the like, and their presets; a light group's lamps on a page of their own behind the lamps key), switches, fans, input booleans, scenes, scripts and buttons (with when they last ran: "Last 14:05", "Yesterday 9:15 PM", "Never run", and "Running…" while a script runs), automations (a tap switches one on or off and a hold runs its actions, the other way round when the tile is set to run them), covers
-(open/stop/close, position, tilt), climate (−/+, the big two-row setpoint, the mode bar, and Fan and Swing on the card for a device that has them, by Home Assistant's own features; its line *Cool · 19° · Now 22.5°*, or the parts chosen under the tile's Second line: Mode, Action, Set to and Now; the power key only where the device can be switched off and on), humidifiers (their modes where Home Assistant says it has them; on every −/+ the number moves at once with each tap and one value goes to Home Assistant once the taps rest for 0.7 s, as Tessera does),
+(open/stop/close, position, tilt), climate (−/+, the big two-row setpoint, the card's calmer setpoint since 0.29.0: large digits with round − and + beside
+them and Target under them, the mode bar, and Fan and Swing on the card for a device that has them, by Home Assistant's own features; its line *Cool · 19° · Now 22.5°*, or the parts chosen under the tile's Second line: Mode, Action, Set to and Now; the power key only where the device can be switched off and on), humidifiers (their modes where Home Assistant says it has them; on every −/+ the number moves at once with each tap and one value goes to Home Assistant once the taps rest for 0.7 s, as Tessera does),
 calendars (every view of the tile, the full screen with Up next, Day, Week and Month, Free or busy, and a room's sign with its booking keys), sensors with the meter display (ring, tape, bar), sensors and binary sensors (their card shows the history of the last hour, day or week, a line for numbers and a timeline for states), numbers and selects, media players (volume and mute, playback keys,
 power and input in the card, the title, artist and album with the track's bar to drag to another moment, shuffle and repeat, its library behind the key at the top right), favourite tiles (a tap plays or pauses what the favourite holds), locks (a tap locks; a locked one unlocks on a second tap within five seconds, and the card's Unlock and Open door ask for theirs too, "Really open?"; a tile set to lock only never unlocks), robot vacuums (the keys the robot has on its tile, or on a tile two rows high Tessera 0.4.111's calmer tile: a line at the bottom with the robot, its battery, its state and its keys, no Dock key while it is docked, and over it the map, the rooms as round icons, the routines as a list, or the map with the rooms, with how far a run is on the seam between; "By area" beside a map opens the card on its rooms; its card with the map, cleaning by area, routines, and suction and mop, where the cleaning mode now is), template tiles, alarm panels, timers, people, the sun (its rise and set, and the sun's path on a wide tile), weather (the forecast on a wide tile: the days beside the weather now, or on a taller one the week with its temperature through the hours; with Display **Hourly forecast** the coming hours instead; the card with Daily and Hourly, starting on the hours for an hourly tile), the
-clock tile (dial, analog, flip and digital), the energy card (live power from Home Assistant's Energy settings, moving dots or calm lines; a tap on a circle opens its sensor's history), "go to page" tiles, camera tiles set to **Live picture** (streaming when set to Live), players set to **Album cover**,
+clock tile (since 0.29.0 the faces of Tessera 0.4.117's clock library, which use the whole card: Rim, Round dial, Dots,
+Stack, Corner, Ring, Fan, Sun, Words, LCD, Wandering hour, One dot and Pride; and the flip clock), button tiles (Tessera
+0.4.117: a key in its own colour, soft or bold, pure white or black, or neutral, on a deeper foot that sinks under a
+finger, with its icon, name and second line in the middle or to the left or the right, and a photo of its own; a tap and
+a hold each run something in Home Assistant, go back, home, to standby, the settings or a page, and **Ask first** wants
+a second tap within four seconds, its line saying "Tap again" meanwhile), the energy card (live power from Home Assistant's Energy settings, moving dots or calm lines), the energy history
+(Tessera 0.4.114, since 0.29.0: a tap on the energy card opens it, a circle its own part of it: the house and the grid
+Usage, the sun Solar, the battery Storage, a device what it took, Other and Untracked the devices. A day, a week, a month or
+a year at a time with ‹ and › for the period before or after, the tabs the house has (Usage, Solar, Storage, Devices), a
+finger on the bars for one hour or day, and on a tablet 160 mm wide or more a panel beside the graph with where the energy
+came from and the devices that used it; a sensor that is a device in the Energy settings opens its own history too), Used
+today and Solar today tiles (the day's number and today's hours; a tap opens the history), "go to page" tiles, camera tiles set to **Live picture** (streaming when set to Live), players set to **Album cover** (a cover tile at least 100 by 55 mm and two rows tall, as Tessera 0.4.113 draws it: the
+cover bright, the speaker at the top left, the volume at the top right, the track large at the bottom left, the keys at the
+bottom right and the track's bar along the foot),
 people set to **Map**, a camera full size in its card, pastel tile colors, top bar items, multiple
 pages, hidden detail pages, custom tap actions, alerts, the doorbell, the screensaver (with a player's play and volume keys over its cover), and Tessera's screen settings.
 
@@ -258,7 +297,10 @@ dialog: only where the panel has a code format, and not when Home Assistant keep
 keys are as large as the card allows, up to a phone keypad's size; **Delete** takes back the last digit and **OK**
 sends the code. The code goes to Home Assistant as the action's `code` and is wiped from the screen at once; it is never
 logged or kept. After three wrong codes the keypad locks for 30 seconds, then twice as long after each further one, up
-to 15 minutes. A lock with a code gets the same keypad for Lock, Unlock and Open.
+to 15 minutes. A lock with a code gets the same keypad for Lock, Unlock and Open. A code counts as wrong when Home
+Assistant refuses it or nothing changes within ten seconds; with Alarmo, which says why it did nothing, the keypad says
+**Wrong code** at once, and when Alarmo will not arm because a door or window is open, it says **Open** with what is
+open, and that never counts as a wrong code (Tessera 0.4.113).
 
 When the alarm runs its entry delay (pending: the countdown after a door opens while armed) or goes off (triggered), the tablet wakes with the keypad open on red and
 the time left, so you can disarm at once. No automation is needed. In Tessera's **Events → Alarm** tab you can:

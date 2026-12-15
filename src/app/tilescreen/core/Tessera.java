@@ -23,6 +23,14 @@ public final class Tessera {
     static final int REFRESH_DEFAULT = 15, REFRESH_LEAST = 5, REFRESH_MOST = 3600;
     static final String[] FEATURES = {"climate_range", "bar_status", "weather_week", "media_rows", "media_library",
             "screensaver", "saver_items", "saver_photos", "clock_faces", "saver_keys",
+            // The clock library (Tessera 0.4.117): the faces the clock tile and the screensaver share (ui/ClockLibrary).
+            "clock_library",
+            // The button tile (Tessera 0.4.117, ui/ButtonTile).
+            "button",
+            // A sensor's new state alone (Tessera 0.4.117, op "value").
+            "short_values",
+            // The energy history (Tessera 0.4.114): a day, a week, a month or a year of the house, its solar and devices.
+            "energy_history",
             "vacuum_card", "pictures", "live", "doorbell", "light_presets", "text_card", "calendar_detail", "vacuum_tile", "plugins",
             // Calls between screens (docs/CALLS.md): the list, ringing, and a call's voice both ways and the other's picture.
             "call",
@@ -585,6 +593,7 @@ public final class Tessera {
             return false;
         }
         if (op.equals("state")) return tile(m, false, status);
+        if (op.equals("value")) return value(m, status);
         if (op.equals("saver")) {
             layout.saver = m;
             status[0] = "Synced";
@@ -603,6 +612,16 @@ public final class Tessera {
         }
         if (op.equals("contacts")) return contacts(m, status);
         if (op.equals("calendar_event")) return calendarEvent(m, status);
+        if (op.equals("energy")) {
+            // The energy history's answer (Tessera 0.4.114, docs/ENERGY_HISTORY.md): kept, the newest last.
+            synchronized (this) {
+                energyAnswers.add(m);
+                while (energyAnswers.size() > 12) energyAnswers.remove(0);
+            }
+            for (Listener l : listeners) l.changed();
+            status[0] = loading();
+            return true;
+        }
         if (op.equals("plugin")) {
             String plugin = Json.str(m, "p");
             Map<String, Object> msg = Json.obj(m.get("m"));
@@ -616,6 +635,23 @@ public final class Tessera {
         if (op.equals("history")) return answerHistory(m, status);
         if (op.equals("browse")) return answerBrowse(m, status);
         return false;
+    }
+
+    private final List<Map<String, Object>> energyAnswers = new ArrayList<Map<String, Object>>();
+
+    /** The energy history's answers as they came (op `energy`), the newest last. */
+    public synchronized List<Map<String, Object>> energyAnswers() { return new ArrayList<Map<String, Object>>(energyAnswers); }
+
+    /** Asks for one view of one period of the energy history (the event esphome.screen_energy). */
+    public void askEnergy(String what, String span, int back, String id, int page, int per) {
+        Map<String, String> data = new LinkedHashMap<String, String>();
+        data.put("what", what);
+        data.put("span", span);
+        data.put("back", Integer.toString(back));
+        data.put("id", id == null ? "" : id);
+        data.put("page", Integer.toString(page));
+        data.put("per", Integer.toString(per));
+        tell("screen_energy", data);
     }
 
     /** Whole events the app answered a tap on a short one with (op `calendar_event`), by "calendar:start:end". */
@@ -958,6 +994,29 @@ public final class Tessera {
         t.extra = x == null ? new LinkedHashMap<String, Object>() : x;
         t.history = m.get("history");
         // Tiles are replaced, never changed in place, so a copy of the layout stays consistent.
+        layout.tiles.set(index, t);
+        status[0] = loading();
+        return true;
+    }
+
+    /**
+     * A sensor's new state alone (op "value", Tessera 0.4.117, the hello's short_values): sent in place of a whole state
+     * message when nothing but the state, and perhaps the icon, changed since the last one acknowledged. The rest of the
+     * tile stays as that message left it.
+     */
+    private boolean value(Map<String, Object> m, String[] status) {
+        Integer index = Json.integer(m, "i");
+        String state = Json.str(m, "state"), entity = nz(Json.str(m, "entity"));
+        if (index == null || state == null) return false;
+        Tile old = index >= 0 && index < layout.tiles.size() ? layout.tiles.get(index) : null;
+        if (old == null || !old.received || !old.entity.equals(entity) || !entity.startsWith("sensor.")) {
+            status[0] = "Error: outdated tile or configuration in state";
+            return false;
+        }
+        Tile t = copyTile(old);
+        t.state = state;
+        String icon = Json.str(m, "icon");
+        if (icon != null && !icon.isEmpty()) t.icon = icon;
         layout.tiles.set(index, t);
         status[0] = loading();
         return true;

@@ -32,6 +32,10 @@ final class ClockFaces {
         /** Minute hand (Tessera 0.4.111, `m`): off, the face shows its hour hand alone, and no seconds hand. */
         boolean minuteHand = true;
         String look = "dark";
+        /** A face of the clock library (Tessera 0.4.117, clock_library): its ClockLibrary face, -1 for none; the sun face's
+         *  sunrise and sunset ("HH:MM", `sr` and `ss`). */
+        int library = -1;
+        String rise, set;
 
         static Face of(Map<String, Object> saver) {
             Face f = new Face();
@@ -39,6 +43,10 @@ final class ClockFaces {
             if (cf == null) return f;
             String k = nz(Json.str(cf, "f"));
             f.kind = k.equals("glass") ? GLASS : k.equals("classic") ? CLASSIC : k.equals("bauhaus") ? BAUHAUS : DIGITAL;
+            // The library's faces; on the screensaver its dot matrix is "dots" (beside the digital clock, which is not one of them).
+            if (f.kind == DIGITAL && !k.isEmpty() && !k.equals("digital")) f.library = ClockLibrary.faceOf(k);
+            f.rise = Json.str(cf, "sr");
+            f.set = Json.str(cf, "ss");
             Integer n = Json.integer(cf, "n");
             f.numerals = n == null ? 4 : n == 0 || n == 12 ? n : 4;
             Integer s = Json.integer(cf, "s");
@@ -52,6 +60,7 @@ final class ClockFaces {
     }
 
     private static final float PI = (float) Math.PI;
+    private ClockLibrary library;
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -206,19 +215,30 @@ final class ClockFaces {
      * Draws the whole face: `mm` is a millimetre of glass in pixels, `screenDark` the screen's Dark mode (for the
      * auto look), `lines` the clock's row {icon glyph or null, text}.
      */
-    void draw(Canvas c, Face f, int W, int H, float mm, boolean screenDark, List<String[]> lines) {
+    void draw(Canvas c, Face f, int W, int H, float mm, boolean screenDark, List<String[]> lines, boolean shift, boolean clock24) {
         boolean dark = f.look.equals("dark") || (f.look.equals("auto") && screenDark);
         Ink k = ink(dark);
         Calendar now = Calendar.getInstance();
         c.drawColor(0xFF000000 | k.face);
         c.save();
-        if (f.kind != BAUHAUS) {
-            // Glass and Classic stand a fraction further along a slow circle every minute (saver_view::drift).
+        if (shift && f.kind != BAUHAUS) {
+            // Shift the screensaver (the tablet's switch; Tessera stands still since 0.4.117): a millimetre further along a
+            // slow circle every minute (saver_view::drift).
             int minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
             float a = minute * 0.7f;
             c.translate(Math.round(Math.cos(a) * mm), Math.round(Math.sin(a) * mm));
         }
-        if (f.kind == GLASS) glass(c, f, k, W, H, mm, now);
+        if (f.library >= 0) {
+            // A face of the library over the whole glass, in the face's look; the glass has square corners. Without its
+            // minute hand a face is drawn for the step of ten minutes it stands for (still_glass::clock_minute).
+            if (!f.minuteHand) now.set(Calendar.MINUTE, now.get(Calendar.MINUTE) / 10 * 10);
+            ClockLibrary.Tones t = new ClockLibrary.Tones();
+            t.ground = k.face; t.ink = k.ink; t.soft = k.soft; t.tick = k.tick; t.minor = k.minor; t.hand = k.ink; t.edge = k.edge;
+            t.accent = k.accent; t.track = k.raised; t.dark = k.dark;
+            float S = Math.min(W, H);
+            if (library == null) library = new ClockLibrary();
+            library.draw(c, f.library, 0, 0, W, H, Math.max(3 * mm, S * 0.05f), 0, t, now, clock24, 3.2f * mm, mm, f.rise, f.set);
+        } else if (f.kind == GLASS) glass(c, f, k, W, H, mm, now);
         else if (f.kind == CLASSIC) classic(c, f, k, W, H, mm, now, lines);
         else bauhaus(c, f, k, W, H, now);
         c.restore();
@@ -309,7 +329,7 @@ final class ClockFaces {
         }
         if (window) {
             // The weekday and the day in a framed box in the place of 3, the day in the accent.
-            String day = new SimpleDateFormat("EEE", Locale.getDefault()).format(now.getTime());
+            String day = new SimpleDateFormat("EEE", Lang.locale()).format(now.getTime());
             String number = Integer.toString(now.get(Calendar.DAY_OF_MONTH));
             float label = Math.max(10, R * 0.085f), pad = mm + 2, space = width(" ", label, regular);
             float dw = width(day, label, regular), nw = width(number, label, regular);
@@ -438,8 +458,8 @@ final class ClockFaces {
         float D = S - 2 * m;
         if (side || under) {
             Date t = now.getTime();
-            String weekday = new SimpleDateFormat("EEEE", Locale.getDefault()).format(t);
-            String month = new SimpleDateFormat("MMMM", Locale.getDefault()).format(t);
+            String weekday = new SimpleDateFormat("EEEE", Lang.locale()).format(t);
+            String month = new SimpleDateFormat("MMMM", Lang.locale()).format(t);
             String number = Integer.toString(now.get(Calendar.DAY_OF_MONTH));
             if (side) {
                 float gap = Math.max(m, W * 0.05f), room = W - 2 * m - D - gap;

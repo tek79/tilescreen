@@ -48,10 +48,12 @@ final class FlipClockPlugin extends PluginKit.Plugin {
         float cardH = lineH + 2 * pad * 0.4f;
         float title = Math.max(4.5f * mm, digits * 0.16f), rowGap = gap;
         float top = (h - cardH - rowGap - title * 1.3f) / 2, left = (w - 2 * cardW - gap) / 2;
-        // A millimetre along a slow circle every minute (saver_view::drift).
-        double a = (now.get(Calendar.HOUR_OF_DAY) * 60 + minute) * 2 * Math.PI / 16;
-        top += (float) Math.sin(a) * mm;
-        left += (float) Math.cos(a) * mm;
+        // Shift the screensaver (the tablet's switch): a millimetre along a slow circle every minute (saver_view::drift).
+        if (app.tilescreen.App.get().screen().screenSettings.saverShift()) {
+            double a = (now.get(Calendar.HOUR_OF_DAY) * 60 + minute) * 2 * Math.PI / 16;
+            top += (float) Math.sin(a) * mm;
+            left += (float) Math.cos(a) * mm;
+        }
 
         card(c, p, left, top, cardW, cardH, hours, digits, fm, pad, mm);
         card(c, p, left + cardW + gap, top, cardW, cardH, minutes, digits, fm, pad, mm);
@@ -67,7 +69,7 @@ final class FlipClockPlugin extends PluginKit.Plugin {
             c.drawText(suffix, left + 2 * cardW + gap + 1.5f * mm, top + cardH - mm, p.text);
         }
         // The date, and the temperature beside it.
-        String date = new java.text.SimpleDateFormat("EEEE d MMMM", java.util.Locale.getDefault()).format(now.getTime());
+        String date = new java.text.SimpleDateFormat("EEEE d MMMM", Lang.locale()).format(now.getTime());
         p.text.setTypeface(p.regular);
         p.text.setTextSize(title);
         float dw = p.text.measureText(date), tw = degrees.isEmpty() ? 0 : p.text.measureText(degrees);

@@ -100,8 +100,8 @@ public final class SaverView extends View {
             }
         }
         ClockFaces.Face face = ClockFaces.Face.of(saver);
-        if (face.kind != ClockFaces.DIGITAL) {
-            faces.draw(c, face, w, h, mm(), app.screen().screenSettings.dark(), row(saver));
+        if (face.kind != ClockFaces.DIGITAL || face.library >= 0) {
+            faces.draw(c, face, w, h, mm(), app.screen().screenSettings.dark(), row(saver), app.screen().screenSettings.saverShift(), layout.clock24);
             return;
         }
         drawClock(c, saver, layout.clock24, w, h, u);
@@ -203,10 +203,11 @@ public final class SaverView extends View {
 
     private void drawClock(Canvas c, Map<String, Object> saver, boolean clock24, int w, int h, float u) {
         Date now = new Date();
-        // A few pixels' drift each minute, so nothing stands still on the glass for hours.
+        // Shift the screensaver (the tablet's switch): a few pixels' drift each minute; off, it stands still in the middle.
         long minute = now.getTime() / 60000;
-        float dx = (float) Math.sin(minute * 0.7) * 2 * u, dy = (float) Math.cos(minute * 0.5) * 2 * u;
-        String time = new SimpleDateFormat(clock24 ? "HH:mm" : "h:mm", Locale.getDefault()).format(now);
+        boolean shift = App.get().screen().screenSettings.saverShift();
+        float dx = shift ? (float) Math.sin(minute * 0.7) * 2 * u : 0, dy = shift ? (float) Math.cos(minute * 0.5) * 2 * u : 0;
+        String time = new SimpleDateFormat(clock24 ? "HH:mm" : "h:mm", Lang.locale()).format(now);
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(light);
         text.setColor(0xFFFFFFFF);
@@ -217,7 +218,7 @@ public final class SaverView extends View {
         if (!clock24) {
             text.setTypeface(regular);
             text.setTextSize(size * 0.16f);
-            String ampm = new SimpleDateFormat("a", Locale.getDefault()).format(now);
+            String ampm = new SimpleDateFormat("a", Lang.locale()).format(now);
             float tw;
             text.setTextSize(size);
             text.setTypeface(light);
@@ -231,7 +232,7 @@ public final class SaverView extends View {
         text.setTypeface(regular);
         text.setTextSize(4.4f * u);
         text.setColor(0xFFB0B0B0);
-        c.drawText(new SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(now), cx, cy + size * 0.35f + 8 * u, text);
+        c.drawText(new SimpleDateFormat("EEEE d MMMM", Lang.locale()).format(now), cx, cy + size * 0.35f + 8 * u, text);
 
         // The temperature and the entities, in one line at the bottom.
         List<String[]> parts = row(saver);

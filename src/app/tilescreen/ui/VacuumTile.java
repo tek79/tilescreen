@@ -210,7 +210,7 @@ final class VacuumTile {
         } else {
             c.drawText(fit(name, textW), tx, nameY, text);
         }
-        String line = VacuumCard.stateWord(tile.state);
+        String line = Style.stateWord(tile);
         if ("error".equals(tile.state) && d != null && !d.error.isEmpty()) line = d.error;
         if (!icon && !Double.isNaN(battery)) line += " · " + Math.round(battery) + "%";
         text.setTypeface(regular);

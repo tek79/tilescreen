@@ -207,7 +207,7 @@ final class WeatherCard {
         text.setTypeface(regular);
         text.setTextSize(fs * 0.85f);
         text.setColor(dim);
-        String cond = Style.words(t.state);
+        String cond = Style.words("weather", t.state);
         float cw = Math.min(text.measureText(cond), fs * 6);
         c.drawText(TextUtils.ellipsize(cond, text, cw, TextUtils.TruncateAt.END).toString(), tx, cy + fs * 1.3f, text);
         return tx + Math.max(tw, cw) + fs;
@@ -267,12 +267,12 @@ final class WeatherCard {
         text.setTypeface(medium);
         text.setTextSize(fs);
         text.setColor(fg);
-        String name = card ? Style.words(t.state) : t.name;
+        String name = card ? Style.words("weather", t.state) : t.name;
         c.drawText(TextUtils.ellipsize(name, text, room, TextUtils.TruncateAt.END).toString(), x, r.top + circle / 2 - fs * 0.15f, text);
         text.setTypeface(regular);
         text.setTextSize(fs * 0.85f);
         text.setColor(dim);
-        String sub = card ? highLow(t) : Style.words(t.state);
+        String sub = card ? highLow(t) : Style.words("weather", t.state);
         c.drawText(TextUtils.ellipsize(sub, text, room, TextUtils.TruncateAt.END).toString(), x, r.top + circle / 2 + fs * 1.0f, text);
     }
 

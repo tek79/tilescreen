@@ -119,6 +119,7 @@ final class SettingsPage {
             battery.enabled = s.get("android_saver") == 0;
             out.add(battery);
             out.add(android);
+            out.add(row(TOGGLE, "Shift the screensaver", "saver_shift"));
         } else if (g.equals(NIGHT)) {
             out.add(row(TOGGLE, "Night mode", "night_enabled"));
             Row a = row(MOMENT, "Starts", "night_start"), b = row(MOMENT, "Ends", "night_end");
@@ -141,6 +142,9 @@ final class SettingsPage {
             out.add(row(TOGGLE, "Do not disturb", "do_not_disturb"));
             out.add(row(TOGGLE, "Icon toggles, tap opens controls", "icon_toggles"));
             out.add(row(TOGGLE, "Rolling text", "rolling_text"));
+            Row language = row(CHOICE, "Language", "language");
+            language.options = app.tilescreen.core.ScreenSettings.LANGUAGES;
+            out.add(language);
             // The settings of the plugins this app draws (tap_sound, waste_collection).
             out.add(row(TOGGLE, "Tap sound", "tap_sound"));
             out.add(row(TOGGLE, "Waste in top bar", "waste_in_bar"));

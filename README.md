@@ -65,7 +65,7 @@ then laid out in one place.
 | | Samsung Galaxy Tab E (SM-T560NU, 2015) running LineageOS 20, rooted with Magisk. |
 | | Asus ZenPad 8.0 (Z380M) running Android 7.0. |
 | | Asus ZenPad 8 S (Z580C) running Android 6.0.1. |
-| | Grandstream GXV3275 running Android 4.2.2. |
+| | Grandstream GXV3275 running Android 4.2.2. |                                               
 | **Should work on** | Most Android tablets and phones. Landscape is the default; portrait is supported. |
 | **Memory** | Designed for 1 GB of RAM and less. |
 | **Home Assistant** | Any recent version with the ESPHome integration. |

@@ -279,7 +279,7 @@ final class MeterTile {
         boolean percent = "%".equals(unit);
         String[] ends = percent ? null : new String[]{number(p.low), number(p.high)};
         float w = b.width(), h = b.height(), hair = Math.max(1, glass);
-        String caps = name.toUpperCase(Locale.getDefault());
+        String caps = name.toUpperCase(Lang.locale());
         float capsEms = ems(caps) + 0.04f * name.length();
         float nameSize = clamp(Math.min(clamp(h * 0.09f, 8, 14), w / Math.max(capsEms, 0.5f)), 7, 14);
         float size = fitSize(number + (unit.isEmpty() ? "" : "MM"), w, clamp(h * 0.34f, 12, 72), 10);

@@ -55,6 +55,7 @@ public final class App extends Application {
         self = this;
         // Emoji in texts: Android draws them from 4.4 on (core.Emoji).
         app.tilescreen.core.Emoji.drawn = android.os.Build.VERSION.SDK_INT >= 19;
+        app.tilescreen.ui.ClockLibrary.roundClip = android.os.Build.VERSION.SDK_INT >= 18;
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         // Android's own screensaver (a dream) covers the app but isn't another app: the wake word keeps listening under
         // it (the app's foreground service keeps the microphone allowed), and a phrase heard wakes the screen.
@@ -490,7 +491,13 @@ public final class App extends Application {
         s.mac = mac();
         s.model = Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")";
         s.manufacturer = Build.MANUFACTURER;
-        s.language = Locale.getDefault().getLanguage();
+        // The language of the state words and the dates (Settings -> Language), told to Tessera as the "Screen language".
+        try {
+            app.tilescreen.ui.Lang.load(getAssets().open("states.json"));
+        } catch (java.io.IOException e) {
+            Log.w(TAG, "No state words: " + e);
+        }
+        s.language = app.tilescreen.ui.Lang.use("");
         final File keep = new File(getFilesDir(), "tessera-layout.json");
         Tessera.Store store = new Tessera.Store() {
             public String load() { return read(keep); }
@@ -517,6 +524,10 @@ public final class App extends Application {
         app.tilescreen.core.Tessera.echoCancel = mic && Mic.echoCanceller();
         app.tilescreen.core.Voice.uplink = mic ? new Mic() : null;
         // Tessera's Microphone switch (on to start): off, everything that listens hears silence and the wake word rests.
+        made.language(app.tilescreen.ui.Lang.use(made.screenSettings.languageCode()));
+        made.screenSettings.onLanguage = new Runnable() {
+            public void run() { made.language(app.tilescreen.ui.Lang.use(made.screenSettings.languageCode())); }
+        };
         if (mic) made.screenSettings.microphoneToggle(made.device);
         Mic.switchedOff = mic && !made.screenSettings.microphone();
         // Home Assistant's Assist, push to talk, where there is a microphone (Tessera's voice_assist plugin).

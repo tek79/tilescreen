@@ -358,8 +358,8 @@ final class VacuumCard {
     private boolean hasReason() { return "error".equals(t.state) && d != null && !d.error.isEmpty(); }
 
     private String headline() {
-        if (!avail) return Style.words(t.state);
-        return stateWord(t.state);
+        if (!avail) return Style.words("vacuum", t.state);
+        return Style.stateWord(t);
     }
 
     private String detailLine(float room) {

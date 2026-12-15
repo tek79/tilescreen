@@ -24,7 +24,8 @@ import app.tilescreen.core.Json;
  * feeds it. The numbers come from the add-on (energy_flow.payload, the tile's `x`), split as Home Assistant splits them.
  */
 final class EnergyCard {
-    interface Taps { void circle(RectF r, String entity, String name, String state, String unit); }
+    /** A circle a finger can tap: `kind` is home, solar, grid, battery, device or rest (Other, Untracked). */
+    interface Taps { void circle(RectF r, String kind, String entity, String name, String state, String unit); }
 
     // Home Assistant's energy colours (theme.h ENERGY_*).
     private static final int SOLAR = 0xFFFF9800, GRID = 0xFF488FC2, RETURN = 0xFF8353D1, BATTERY_OUT = 0xFF4DB6AC,
@@ -118,7 +119,7 @@ final class EnergyCard {
     private static final class Circle {
         float x, y, r;
         int color;
-        String icon, name, entity = "", state = "", unit = "";
+        String icon, name, entity = "", state = "", unit = "", kind = "";
         List<String> lines = new ArrayList<String>();
         List<Integer> lineColors = new ArrayList<Integer>();
         float[] ring;  // the house's ring: shares of {solar, grid, battery}
@@ -191,6 +192,7 @@ final class EnergyCard {
 
         List<Circle> circles = new ArrayList<Circle>();
         Circle house = circle(hx, midY, r, ink, "home", "Home");
+        house.kind = "home";
         house.lines.add(power(home));
         house.lineColors.add(ink);
         double feed = s2h + g2h + b2h;
@@ -199,6 +201,7 @@ final class EnergyCard {
         Circle sun = null, net = null, store = null;
         if (solar) {
             sun = circle(sx, sy, r, SOLAR, "solar-power", "Solar");
+            sun.kind = "solar";
             sun.above = true;
             sun.lines.add(power(solarW));
             sun.lineColors.add(ink);
@@ -207,6 +210,7 @@ final class EnergyCard {
         }
         if (grid) {
             net = circle(gx, midY, r, GRID, "transmission-tower", "Grid");
+            net.kind = "grid";
             // Both directions of the grid, the way each one flows.
             if (toGrid > 0) {
                 net.lines.add("← " + power(toGrid));
@@ -221,6 +225,7 @@ final class EnergyCard {
         }
         if (battery) {
             store = circle(sx, by, r, BATTERY_OUT, batteryIcon(soc), "Battery");
+            store.kind = "battery";
             if (toBattery > 0) {
                 store.lines.add("↓ " + power(toBattery));
                 store.lineColors.add(BATTERY_IN);
@@ -303,6 +308,7 @@ final class EnergyCard {
                 dc.lines.add(power((Double) d[2]));
                 dc.lineColors.add(ink);
                 dc.entity = (String) d[1];
+                dc.kind = rest ? "rest" : "device";
                 dc.state = (String) d[4];
                 dc.unit = (String) d[5];
                 circles.add(dc);
@@ -436,8 +442,8 @@ final class EnergyCard {
         c.drawText(fit(ci.name, ci.r * 3.2f), ci.x, nameY, text);
         text.setTextAlign(Paint.Align.LEFT);
         // A circle with a sensor behind it opens its history, as a circle of Home Assistant's live view opens it.
-        if (!ci.entity.isEmpty() && taps != null) {
-            taps.circle(new RectF(ci.x - ci.r, ci.y - ci.r, ci.x + ci.r, ci.y + ci.r), ci.entity, ci.name, ci.state, ci.unit);
+        if (taps != null && (!ci.entity.isEmpty() || !ci.kind.isEmpty())) {
+            taps.circle(new RectF(ci.x - ci.r, ci.y - ci.r, ci.x + ci.r, ci.y + ci.r), ci.kind, ci.entity, ci.name, ci.state, ci.unit);
         }
     }
 

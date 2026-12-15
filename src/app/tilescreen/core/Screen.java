@@ -52,6 +52,10 @@ public final class Screen {
     private final EspDevice.TextSensor shape, ip;
     /** The screen's own settings, standby and night (Tessera's Screen settings). */
     public final ScreenSettings screenSettings;
+    private final EspDevice.TextSensor languageSensor;
+
+    /** The language the tablet speaks, as Tessera reads it ("Screen language"): the words it sends come in it. */
+    public void language(String code) { languageSensor.set(code); }
     private final Settings settings;
     private final EspDevice.Logger log;
     private volatile Ui ui;
@@ -83,7 +87,7 @@ public final class Screen {
         diagnostic("tessera_dashboard_screen_firmware", "Screen firmware", Tessera.FIRMWARE);
         diagnostic("tessera_dashboard_screen_board", "Screen board", s.board);
         diagnostic("tessera_dashboard_device_name", "Device name", s.node);
-        diagnostic("tessera_dashboard_screen_language", "Screen language", s.language);
+        languageSensor = diagnostic("tessera_dashboard_screen_language", "Screen language", s.language);
         diagnostic("tessera_dashboard_screen_features", "Screen features", "dimmable standby");
         diagnostic("tessera_dashboard_screen_flash", "Screen flash", "other");
         ip = diagnostic("ip_address", "IP address", "");

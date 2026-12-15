@@ -49,6 +49,8 @@ public final class TileView extends View {
     private static final class Hit {
         final RectF r;
         Runnable tap, hold;
+        /** A button tile's index: its key sinks while a finger is on it. */
+        int button = -1;
         Slider slider;
         boolean scrub;
         SettingsPage.Stepper repeat;
@@ -294,6 +296,25 @@ public final class TileView extends View {
             if (!d.equals("alarm_control_panel") && !d.equals("lock")) continue;
             AlarmPanel.Keys k = AlarmPanel.keys(t.entity);
             long now = SystemClock.uptimeMillis();
+            // Why the integration did not do what was asked (Tessera 0.4.113, Alarmo's alarmo_failed_to_arm through the
+            // add-on: x.af = [id, reason, what is open]): a wrong code is one at once instead of after ten seconds, and a
+            // panel that will not arm because something stands open took the code, which never counts against the keypad.
+            List<Object> af = d.equals("alarm_control_panel") ? Json.arr(t.extra.get("af")) : null;
+            if (af != null && af.size() >= 2 && af.get(0) instanceof Number && ((Number) af.get(0)).longValue() != k.told) {
+                k.told = ((Number) af.get(0)).longValue();
+                Object why = af.get(1);
+                if (k.trying != null && "code".equals(why)) {
+                    k.trying = null;
+                    k.fail(now);
+                    k.wrongCode = true;
+                } else if (k.trying != null && "open".equals(why)) {
+                    k.trying = null;
+                    if (k.failures > 0) k.success();
+                    k.wrong = false;
+                    k.open = af.size() >= 3 && af.get(2) instanceof String ? (String) af.get(2) : "";
+                    k.openAt = now;
+                }
+            }
             if (k.trying != null) {
                 if (AlarmPanel.reached(t.state, k.trying)) {
                     k.trying = null;
@@ -311,6 +332,7 @@ public final class TileView extends View {
                     if (alert != null) endAlert("replaced");
                     settingsOpen = false;
                     calendarOpen = -1;
+        energyOpen = false;
                     pluginCard = null;
                     cardTile = i;
                     cardView = "";
@@ -378,6 +400,7 @@ public final class TileView extends View {
         pluginCard = null;
         settingsOpen = false;
         calendarOpen = -1;
+        energyOpen = false;
         pictures.forget("full");
         if (toHome && layout != null) {
             route.clear();
@@ -472,7 +495,7 @@ public final class TileView extends View {
         rolls = new ArrayList<RollLayer.Roll>();
         Assist assisting = screen.assist;
         rollsHere = rollLayer != null && shown && screen.screenSettings.rollingText() && cardTile < 0 && pluginCard == null
-                && speakerAsk == null && calendarOpen < 0 && !settingsOpen && ring == null && callStage == CALL_NONE
+                && speakerAsk == null && calendarOpen < 0 && !energyOpen && !settingsOpen && ring == null && callStage == CALL_NONE
                 && alert == null && (assisting == null || !assisting.popupOpen());
         if (!shown) {
             drawWaiting(c, screen, w, h);
@@ -489,6 +512,7 @@ public final class TileView extends View {
             if (speakerAsk != null) drawSpeakers(c, w, h);
         }
         if (calendarOpen >= 0) drawCalendarFull(c, w, h);
+        if (energyOpen) drawEnergyHistory(c, w, h);
         if (settingsOpen) drawSettings(c, w, h);
         if (ring != null) drawRing(c, w, h);
         else if (callStage != CALL_NONE) drawCall(c, w, h);
@@ -607,12 +631,14 @@ public final class TileView extends View {
         if ("cover".equals(t.display)) return d.equals("media_player") && !mark(t).isEmpty();
         if ("map".equals(t.display)) return d.equals("person") || t.entity.equals("screen.map");
         if ("favorite".equals(t.display)) return d.equals("media_player") && !mark(t).isEmpty();
+        // A button with a photo of its own (Tessera 0.4.117): its key's face.
+        if (t.entity.equals("screen.button")) return !mark(t).isEmpty();
         return false;
     }
 
     private static String mark(Tessera.Tile t) {
         String m = "cover".equals(t.display) ? Json.str(t.extra, "pic") : "map".equals(t.display) ? Json.str(t.extra, "mk")
-                : "favorite".equals(t.display) ? Json.str(t.extra, "fm") : "";
+                : "favorite".equals(t.display) ? Json.str(t.extra, "fm") : t.entity.equals("screen.button") ? Json.str(t.options, "bi") : "";
         return m == null ? "" : m;
     }
 
@@ -636,8 +662,11 @@ public final class TileView extends View {
             Tessera.Tile t = layout.tiles.get(index);
             if (!pictured(t)) continue;
             RectF r = rects.get(k);
-            final int fw = Math.max(1, Math.round(r.width())), fh = Math.max(1, Math.round(r.height()));
-            final int rad = Math.min((int) radius, Math.min(fw, fh) / 2), shade = "cover".equals(t.display) ? 170 : 0;
+            // A button's photo is its key's face: the card less the foot it stands on.
+            float foot = t.entity.equals("screen.button") ? ButtonTile.foot(ButtonTile.Spec.of(t.options, 1).strong(), mm(), mm() / 6.3f) : 0;
+            final int fw = Math.max(1, Math.round(r.width())), fh = Math.max(1, Math.round(r.height() - foot));
+            // An album cover is shaded under its words; a large one (Tessera 0.4.113) only at its head and foot (WORDS).
+            final int rad = Math.min((int) radius, Math.min(fw, fh) / 2), shade = "cover".equals(t.display) ? (mediaLarge(t, r) ? 1 : 170) : 0;
             final String ground = String.format(Locale.US, "%06X", Style.BG & 0xFFFFFF);
             final String entity = t.entity;
             boolean camera = "live".equals(t.display) && (t.domain().equals("camera") || t.domain().equals("image"));
@@ -907,9 +936,9 @@ public final class TileView extends View {
         }
         Date now = new Date();
         if (k.equals("clock") || k.equals("analog")) {
-            words = new SimpleDateFormat(layout.clock24 ? "HH:mm" : "h:mm a", Locale.getDefault()).format(now);
+            words = new SimpleDateFormat(layout.clock24 ? "HH:mm" : "h:mm a", Lang.locale()).format(now);
         } else if (k.equals("date")) {
-            words = new SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(now);
+            words = new SimpleDateFormat("EEE d MMM", Lang.locale()).format(now);
         } else if (k.equals("text")) {
             words = it.text;
         } else if (k.equals("ago")) {
@@ -1050,7 +1079,8 @@ public final class TileView extends View {
         int accent = lockAsks(t) ? Style.ORANGE : Style.accent(t);
         int fg = pastel != 0 ? Style.DARK_TEXT : Style.TEXT, dim = pastel != 0 ? Style.DARK_DIM : Style.DIM;
         float radius = 2.4f * u;
-        if (card) {
+        // A button is its own key (ButtonTile): no card under it.
+        if (card && !t.entity.equals("screen.button")) {
             fill.setColor(pastel != 0 ? pastel : on ? Style.CARD_ON : Style.CARD);
             c.drawRoundRect(r, radius, radius, fill);
         }
@@ -1066,6 +1096,10 @@ public final class TileView extends View {
         hit.hold = tapFor(index, t, true);
         hits.add(hit);
 
+        if (e.equals("screen.button")) {
+            drawButton(c, index, t, r, radius, fs, pad, cell.rows >= 2 && !"full".equals(t.size), hit);
+            return;
+        }
         if ("favorite".equals(t.display) && t.domain().equals("media_player")) {
             drawFavorite(c, index, t, r, fs, pad, card, pastel);
             return;
@@ -1083,6 +1117,11 @@ public final class TileView extends View {
                 }
                 return;
             }
+            // A large cover tile (Tessera 0.4.113): the cover bright, its words and keys at the corners.
+            if (mediaLarge(t, r)) {
+                drawMediaLarge(c, index, t, r, fs, true);
+                return;
+            }
             // An album cover is the card's dimmed ground; the tile draws over it in white.
             // White on it in the light look too: the picture is dark whatever the look.
             pastel = 0;
@@ -1090,6 +1129,11 @@ public final class TileView extends View {
             dim = 0xFFD0D4DC;
         }
 
+        if (mediaLarge(t, r)) {
+            // Between two tracks, or before its cover came, the same parts at the same corners of a plain card.
+            drawMediaLarge(c, index, t, r, fs, false);
+            return;
+        }
         if (e.startsWith("plugin:")) {
             drawPluginTile(c, index, t, r, fs, pad, fg, dim, accent, pastel, card, hit);
             return;
@@ -1110,6 +1154,26 @@ public final class TileView extends View {
             return;
         }
         if (e.equals("screen.clock")) {
+            int face = ClockLibrary.faceOf(t.display);
+            if (face >= 0) {
+                // A face of the clock library (Tessera 0.4.117, clock_library): drawn whole over the card, its padding and
+                // its rounded corner included, in the card's tones.
+                ClockLibrary.Tones k = new ClockLibrary.Tones();
+                int ground = card ? (pastel != 0 ? pastel : Style.CARD) : Style.BG;
+                k.ground = ground & 0xFFFFFF;
+                k.ink = fg & 0xFFFFFF;
+                k.soft = dim & 0xFFFFFF;
+                k.tick = ClockLibrary.mix(k.ink, k.ground, 235);
+                k.minor = ClockLibrary.mix(k.ink, k.ground, 95);
+                k.hand = k.ink;
+                k.edge = k.ground;
+                k.accent = 0xFF9800;
+                k.track = (pastel != 0 ? mix(pastel, 0xFF000000, 0.12f) : Style.RAISED) & 0xFFFFFF;
+                k.dark = Style.isDark();
+                library().draw(c, face, r.left, r.top, r.width(), r.height(), pad, 2.4f * u, k, java.util.Calendar.getInstance(),
+                        layout.clock24, fs, mm(), Json.str(t.extra, "rise"), Json.str(t.extra, "set"));
+                return;
+            }
             ClockTile.Card k = new ClockTile.Card();
             k.box = new RectF(r.left + pad, r.top + pad, r.right - pad, r.bottom - pad);
             k.ink = fg;
@@ -1126,15 +1190,40 @@ public final class TileView extends View {
             clocks.draw(c, t.display, k);
             return;
         }
+        if (e.equals("screen.energy_today") || e.equals("screen.solar_today")) {
+            // Used today and Solar today (Tessera 0.4.114): the day's number and today's hours; a tap or a hold opens the
+            // house's use or its solar, today.
+            final boolean solar = e.equals("screen.solar_today");
+            hit.tap = hit.hold = new Runnable() {
+                public void run() { openEnergy(solar ? EnergyHistory.SOLAR : EnergyHistory.USAGE, "", ""); }
+            };
+            energyHistory().drawToday(c, EnergyHistory.today(Json.obj(t.extra.get("et")), solar), t.name, new RectF(r.left + pad, r.top + pad * 0.8f,
+                    r.right - pad, r.bottom - pad * 0.8f), fs, fg, dim, u);
+            return;
+        }
         if (e.equals("screen.energy")) {
+            // The energy card's card is the energy history: a tap beside the circles and a hold open the house's use.
+            if ("none".equals(t.tap)) hit.tap = hit.hold = null;
+            else hit.tap = hit.hold = new Runnable() {
+                public void run() { openEnergy(EnergyHistory.USAGE, "", ""); }
+            };
             RectF box = new RectF(r.left + pad * 0.6f, r.top + pad * 0.6f, r.right - pad * 0.6f, r.bottom - pad * 0.6f);
             final int energyIndex = index;
             boolean moving = energyCardFor().draw(c, t.extra, box, fs, fg, dim, Style.LINE, card ? (pastel != 0 ? pastel : Style.CARD) : Style.BG,
                     "lines".equals(t.flow), new EnergyCard.Taps() {
-                        public void circle(RectF rr, final String entity, final String name, final String state, final String unit) {
+                        public void circle(RectF rr, final String kind, final String entity, final String name, final String state, final String unit) {
                             Hit hit = new Hit(new RectF(rr));
+                            // Its card is the energy history (Tessera 0.4.114): a circle opens its own part of it, the
+                            // house and the grid the house's use, the battery Storage, the sun Solar, a device what it
+                            // took, Other and Untracked the devices.
                             hit.tap = new Runnable() {
-                                public void run() { openSensorCard(energyIndex, entity, name, state, unit); }
+                                public void run() {
+                                    if (kind.equals("battery")) openEnergy(EnergyHistory.STORAGE, "", "");
+                                    else if (kind.equals("solar")) openEnergy(EnergyHistory.SOLAR, "", "");
+                                    else if (kind.equals("rest")) openEnergy(EnergyHistory.DEVICES, "", "");
+                                    else if (kind.equals("device") && !entity.isEmpty()) openEnergy(EnergyHistory.DEVICE, entity, name);
+                                    else openEnergy(EnergyHistory.USAGE, "", "");
+                                }
                             };
                             hits.add(hit);
                         }
@@ -1282,12 +1371,12 @@ public final class TileView extends View {
         // Name and state.
         String state = e.startsWith("screen.page_") ? "" : Style.stateLine(t);
         if (value != null && Style.bigValue(t)) state = "";
-        if (t.domain().equals("weather")) state = Style.words(t.state);
+        if (t.domain().equals("weather")) state = Style.words("weather", t.state);
         // A thermostat: its own line (Style.climateLine), without the target where the tile's -/+ or big number shows it.
         boolean climateLine = t.domain().equals("climate") && !dead && (t.sub == null || t.sub.isEmpty() || t.sub.equals("auto") || t.sub.startsWith("show:"));
         boolean climateStepper = plan != null && (tallClimate || java.util.Arrays.asList(plan).contains("stepper"));
         if (climateLine) state = Style.climateLine(t, Style.climateParts(t.sub), climateStepper, 0);
-        else if (t.domain().equals("climate") && dead) state = Style.words(t.state);
+        else if (t.domain().equals("climate") && dead) state = Style.words("climate", t.state);
         // What the second line was set to in Tessera (firmware 0.2.90+) wins over every line the screen works out
         // itself, but not over an unavailable entity: that still says so (chosen_subtitle).
         String chosen = chosenLine(t);
@@ -1397,7 +1486,7 @@ public final class TileView extends View {
             v = Style.number(t.number("current_temperature"));
             unit = Style.degree(t);
         }
-        return new String[]{Style.words(v).equals(v) || Json.tryParse(v) instanceof Double ? v : Style.words(v), unit == null ? "" : unit};
+        return new String[]{Json.tryParse(v) instanceof Double ? v : v.equals(t.state) ? Style.stateWord(t) : Style.words(v), unit == null ? "" : unit};
     }
 
     /**
@@ -1532,27 +1621,77 @@ public final class TileView extends View {
         double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
         for (double x : v) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
         if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+        // An illustration of its trend (Tessera 0.4.117, graph_picture.h): the averages gentled (a Gaussian of their
+        // neighbours), one smooth monotone curve through them over one even, light tone, fading in and out at its sides.
+        int n = v.size();
+        float[] gv = new float[n], xs = new float[n], ys = new float[n];
+        for (int i = 0; i < n; i++) {
+            float sum = 0, weights = 0;
+            for (int j = -3; j <= 3; j++) {
+                int k = Math.max(0, Math.min(n - 1, i + j));
+                float wgt = (float) Math.exp(-j * j / 2.0);
+                sum += wgt * v.get(k);
+                weights += wgt;
+            }
+            gv[i] = sum / weights;
+        }
+        float glo = gv[0], ghi = gv[0];
+        for (float x : gv) { glo = Math.min(glo, x); ghi = Math.max(ghi, x); }
+        float stroke = 0.45f * u, pad = stroke + 0.2f * u;
+        for (int i = 0; i < n; i++) {
+            xs[i] = g.left + g.width() * i / (n - 1);
+            float level = ghi > glo ? (gv[i] - glo) / (ghi - glo) : 0.5f;
+            ys[i] = g.bottom - pad - level * (g.height() - 2 * pad);
+        }
+        // Fritsch-Carlson slopes, so the curve never overshoots between two averages.
+        float[] d = new float[n], m = new float[n];
+        for (int i = 0; i + 1 < n; i++) d[i] = (ys[i + 1] - ys[i]) / Math.max(1e-3f, xs[i + 1] - xs[i]);
+        m[0] = d[0];
+        m[n - 1] = d[n - 2];
+        for (int i = 1; i + 1 < n; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+        for (int i = 0; i + 1 < n; i++) {
+            if (d[i] == 0) { m[i] = m[i + 1] = 0; continue; }
+            float a2 = m[i] / d[i], b2 = m[i + 1] / d[i], sq = a2 * a2 + b2 * b2;
+            if (sq > 9) { float k = 3 / (float) Math.sqrt(sq); m[i] = k * a2 * d[i]; m[i + 1] = k * b2 * d[i]; }
+        }
         Path path = new Path(), area = new Path();
-        float pad = 0.4f * u;
-        for (int i = 0; i < v.size(); i++) {
-            float x = g.left + g.width() * i / (v.size() - 1);
-            float y = (float) (g.bottom - pad - (v.get(i) - lo) / (hi - lo) * (g.height() - 2 * pad));
-            if (i == 0) { path.moveTo(x, y); area.moveTo(x, g.bottom); area.lineTo(x, y); }
-            else { path.lineTo(x, y); area.lineTo(x, y); }
+        path.moveTo(xs[0], ys[0]);
+        area.moveTo(xs[0], g.bottom);
+        area.lineTo(xs[0], ys[0]);
+        for (int i = 0; i + 1 < n; i++) {
+            float h = xs[i + 1] - xs[i];
+            float c1x = xs[i] + h / 3, c1y = ys[i] + m[i] * h / 3, c2x = xs[i + 1] - h / 3, c2y = ys[i + 1] - m[i + 1] * h / 3;
+            path.cubicTo(c1x, c1y, c2x, c2y, xs[i + 1], ys[i + 1]);
+            area.cubicTo(c1x, c1y, c2x, c2y, xs[i + 1], ys[i + 1]);
         }
         area.lineTo(g.right, g.bottom);
         area.close();
         int colour = dead ? dim : accent;
-        fill.setColor(withAlpha(colour, 50));
+        fill.setColor(withAlpha(colour, 40));
         c.drawPath(area, fill);
         fill.setStyle(Paint.Style.STROKE);
-        fill.setStrokeWidth(0.45f * u);
+        fill.setStrokeWidth(stroke);
+        fill.setStrokeCap(Paint.Cap.ROUND);
         fill.setColor(colour);
         c.drawPath(path, fill);
         fill.setStyle(Paint.Style.FILL);
+        // The sides fade into the card.
+        int ground = (pastel != 0 ? pastel : on ? Style.CARD_ON : Style.CARD) & 0xFFFFFF;
+        float fade = Math.min(g.width() * 0.08f, 5 * u);
+        fill.setShader(new android.graphics.LinearGradient(g.left - stroke, 0, g.left + fade, 0, 0xFF000000 | ground, ground, android.graphics.Shader.TileMode.CLAMP));
+        c.drawRect(g.left - stroke, g.top - stroke, g.left + fade, g.bottom + stroke, fill);
+        fill.setShader(new android.graphics.LinearGradient(g.right - fade, 0, g.right + stroke, 0, ground, 0xFF000000 | ground, android.graphics.Shader.TileMode.CLAMP));
+        c.drawRect(g.right - fade, g.top - stroke, g.right + stroke, g.bottom + stroke, fill);
+        fill.setShader(null);
     }
 
     private final ClockTile clocks = new ClockTile();
+    private ClockLibrary library;
+
+    private ClockLibrary library() {
+        if (library == null) library = new ClockLibrary();
+        return library;
+    }
     private EnergyCard energyCard;
     private MeterTile meterTile;
     private CalendarCard calendarCard;
@@ -1666,6 +1805,7 @@ public final class TileView extends View {
     private void drawCalendarFull(Canvas c, int w, int h) {
         if (calendarOpen < 0 || layout == null || calendarOpen >= layout.tiles.size()) {
             calendarOpen = -1;
+        energyOpen = false;
             return;
         }
         final Tessera.Tile calTile = layout.tiles.get(calendarOpen);
@@ -1691,6 +1831,42 @@ public final class TileView extends View {
             }
         });
     }
+    // ----- the energy history (Tessera 0.4.114, docs/ENERGY_HISTORY.md) -----
+    private boolean energyOpen;
+    private EnergyHistory energyHistory;
+
+    private EnergyHistory energyHistory() {
+        if (energyHistory == null) energyHistory = new EnergyHistory(getContext(), glyphs);
+        return energyHistory;
+    }
+
+    /** Opens the energy history on today: Usage, Solar, Storage, Devices, or a device by its sensor. */
+    private void openEnergy(int what, String id, String name) {
+        energyHistory().start(what, id, name);
+        energyOpen = true;
+        cardTile = -1;
+        invalidate();
+    }
+
+    private void drawEnergyHistory(Canvas c, int w, int h) {
+        final Tessera tessera = app.screen().tessera;
+        energyHistory().draw(c, w, h, u, mm(), layout.clock24, new EnergyHistory.Host() {
+            public List<Map<String, Object>> answers() { return tessera.energyAnswers(); }
+            public void ask(String what, String span, int back, String id, int page, int per) { tessera.askEnergy(what, span, back, id, page, per); }
+            public void tap(RectF rr, Runnable run) {
+                Hit hit = new Hit(new RectF(rr));
+                hit.tap = run;
+                hits.add(hit);
+            }
+            public void drag(RectF rr, PluginKit.Drag d) {
+                Hit hit = new Hit(new RectF(rr));
+                hit.drag = d;
+                hits.add(hit);
+            }
+            public void close() { energyOpen = false; }
+        });
+    }
+
     private final Runnable energyFrame = new Runnable() {
         public void run() { invalidate(); }
     };
@@ -1724,7 +1900,7 @@ public final class TileView extends View {
 
     private void drawClockTile(Canvas c, RectF r, int fg, int dim, float fs) {
         Date now = new Date();
-        String time = new SimpleDateFormat(layout.clock24 ? "HH:mm" : "h:mm", Locale.getDefault()).format(now);
+        String time = new SimpleDateFormat(layout.clock24 ? "HH:mm" : "h:mm", Lang.locale()).format(now);
         text.setTypeface(light);
         text.setTextAlign(Paint.Align.CENTER);
         text.setColor(fg);
@@ -1734,7 +1910,7 @@ public final class TileView extends View {
         text.setTypeface(regular);
         text.setTextSize(Math.max(fs, size * 0.18f));
         text.setColor(dim);
-        c.drawText(new SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(now), r.centerX(),
+        c.drawText(new SimpleDateFormat("EEEE d MMMM", Lang.locale()).format(now), r.centerX(),
                 r.centerY() + size * 0.2f + text.getTextSize() * 1.6f, text);
         text.setTextAlign(Paint.Align.LEFT);
     }
@@ -1834,6 +2010,55 @@ public final class TileView extends View {
         }
         text.setTextAlign(Paint.Align.LEFT);
         final String field = range ? "target_temp_high" : "temperature";
+        Hit m = new Hit(minus), p = new Hit(plus);
+        m.tap = new Runnable() {
+            public void run() { bump(t, "climate", field, range, now, step, lo, hi, -1); }
+        };
+        p.tap = new Runnable() {
+            public void run() { bump(t, "climate", field, range, now, step, lo, hi, 1); }
+        };
+        hits.add(m);
+        hits.add(p);
+    }
+
+    /** The thermostat card's setpoint: large digits, round - and + beside them, "Target" under them. */
+    private void cardSetpoint(Canvas c, final Tessera.Tile t, RectF area, float fs) {
+        final double step = orElse(t.number("target_temp_step"), "°F".equals(t.text("temperature_unit")) ? 1 : 0.5);
+        final double lo = orElse(t.number("min_temp"), 5), hi = orElse(t.number("max_temp"), 35);
+        Double target = t.number("temperature");
+        final boolean range = target == null && t.number("target_temp_high") != null;
+        final String field = range ? "target_temp_high" : "temperature";
+        final double now = edited(t, field, target != null ? target : orElse(t.number(field), 20));
+        String label = range ? Style.number(t.number("target_temp_low")) + "–" + Style.number(now) + Style.degree(t)
+                : Style.number(now) + Style.degree(t);
+        float wordsH = fs * 1.3f, size = Math.min((area.height() - wordsH) / 0.82f, fs * 5.2f), bs = Math.min(fs * 3, size * 0.62f);
+        text.setTypeface(light);
+        text.setTextSize(size);
+        float roomW = area.width() - 2 * (bs + fs * 1.4f);
+        while (text.measureText(label) > roomW && size > fs * 1.5f) {
+            size *= 0.92f;
+            text.setTextSize(size);
+        }
+        float lw = text.measureText(label), cx = area.centerX(), digitsTop = area.top + (area.height() - wordsH - size * 0.74f) / 2;
+        float mid = digitsTop + size * 0.37f;
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setColor(Style.TEXT);
+        c.drawText(label, cx, digitsTop + size * 0.74f, text);
+        text.setTypeface(regular);
+        text.setTextSize(fs * 0.85f);
+        text.setColor(Style.DIM);
+        c.drawText(range ? "Range" : Lang.word("climate.target", "Target"), cx, digitsTop + size * 0.74f + wordsH, text);
+        text.setTextAlign(Paint.Align.LEFT);
+        float gap = fs * 1.0f;
+        RectF minus = new RectF(cx - lw / 2 - gap - bs, mid - bs / 2, cx - lw / 2 - gap, mid + bs / 2);
+        RectF plus = new RectF(cx + lw / 2 + gap, mid - bs / 2, cx + lw / 2 + gap + bs, mid + bs / 2);
+        drawRound(c, minus, Style.RAISED);
+        drawRound(c, plus, Style.RAISED);
+        glyphs.setColor(Style.TEXT);
+        glyphs.setTextSize(bs * 0.5f);
+        glyphs.setTextAlign(Paint.Align.CENTER);
+        c.drawText(Icons.sure(getContext(), "minus"), minus.centerX(), minus.centerY() + bs * 0.18f, glyphs);
+        c.drawText(Icons.sure(getContext(), "plus"), plus.centerX(), plus.centerY() + bs * 0.18f, glyphs);
         Hit m = new Hit(minus), p = new Hit(plus);
         m.tap = new Runnable() {
             public void run() { bump(t, "climate", field, range, now, step, lo, hi, -1); }
@@ -2106,6 +2331,138 @@ public final class TileView extends View {
         else call(domain + ".set_value", t, "value", Style.number(v));
     }
 
+    // ----- a player's cover tile grown large (Tessera 0.4.113, media_large.h) -----
+    /** A player's cover tile at least 100 by 55 mm and two rows tall: its words and keys at the corners of a bright cover. */
+    private boolean mediaLarge(Tessera.Tile t, RectF r) {
+        if (!t.domain().equals("media_player") || !"cover".equals(t.display) || "full".equals(t.size)) return false;
+        float mm = mm();
+        return r.width() >= 100 * mm && r.height() >= 55 * mm && r.height() >= r.width() * 0.3f;
+    }
+
+    private void drawMediaLarge(Canvas c, final int index, final Tessera.Tile t, RectF r, float fs, boolean photo) {
+        float mm = mm(), m = 4 * mm, gap = 2.2f * mm, space = 3 * mm, key = 10.5f * mm, play = 13.5f * mm, barH = Math.max(3, mm);
+        int ink = photo ? 0xFFFFFFFF : Style.TEXT, muted = photo ? 0xE6FFFFFF : Style.DIM;
+        String st = t.state;
+        boolean track = "playing".equals(st) || "paused".equals(st) || "buffering".equals(st);
+        String title = track ? t.text("media_title") : null, line = Style.stateLine(t);
+        if (title == null || title.isEmpty()) { title = line; line = ""; }
+        else if (line.equals(title) || line.startsWith(title + " ")) line = "";
+        String artist = Json.str(t.extra, "artist"), album = Json.str(t.extra, "album");
+        String by = !track ? "" : (artist == null ? "" : artist) + (album == null || album.isEmpty() ? "" : (artist == null || artist.isEmpty() ? "" : " · ") + album);
+        String ctl = t.controls == null ? "" : t.controls;
+        boolean keys = ctl.equals("playback") || ctl.equals("volume_playback");
+        boolean volume = (ctl.equals("volume") || ctl.equals("volume_playback")) && !"off".equals(st);
+        float x = r.left + m, w = r.width() - 2 * m, top = r.top + m, bottom = r.bottom - m;
+        // The track's bar along the foot.
+        RectF bar = new RectF(x, bottom - barH, x + w, bottom);
+        fill.setColor(photo ? 0x4DFFFFFF : Style.RAISED);
+        c.drawRoundRect(bar, barH / 2, barH / 2, fill);
+        Integer dur = Json.integer(t.extra, "dur"), pos = Json.integer(t.extra, "pos"), at = Json.integer(t.extra, "at");
+        if (track && dur != null && dur > 0 && pos != null) {
+            double now = pos;
+            if ("playing".equals(st) && at != null) now += Math.max(0, System.currentTimeMillis() / 1000.0 - at);
+            float frac = (float) Math.min(1, now / dur);
+            fill.setColor(photo ? 0xFFFFFFFF : Style.BLUE);
+            c.drawRoundRect(new RectF(bar.left, bar.top, bar.left + Math.max(barH, bar.width() * frac), bar.bottom), barH / 2, barH / 2, fill);
+        }
+        float foot = bar.top - space;
+        // The playback keys at the bottom right, play or pause the large one.
+        float row = 0;
+        String[] icons = {"skip-previous", "playing".equals(st) ? "pause" : "play", "skip-next"};
+        final String[] services = {"media_player.media_previous_track", "media_player.media_play_pause", "media_player.media_next_track"};
+        if (keys) row = key * 2 + play + gap * 2;
+        float kx = x + w - row;
+        for (int n = 0; keys && n < 3; n++) {
+            boolean primary = n == 1;
+            float side = primary ? play : key;
+            RectF k = new RectF(kx, foot - play + (play - side) / 2, kx + side, foot - play + (play - side) / 2 + side);
+            fill.setColor(primary ? (photo ? 0xFFFFFFFF : Style.BLUE) : (photo ? 0x40000000 : Style.RAISED));
+            c.drawCircle(k.centerX(), k.centerY(), side / 2, fill);
+            glyphs.setTextSize(side * 0.5f);
+            glyphs.setColor(primary ? (photo ? 0xFF101010 : 0xFFFFFFFF) : ink);
+            glyphs.setTextAlign(Paint.Align.CENTER);
+            c.drawText(Icons.sure(getContext(), icons[n]), k.centerX(), k.centerY() + side * 0.18f, glyphs);
+            final String service = services[n];
+            Hit h = new Hit(k);
+            h.tap = new Runnable() {
+                public void run() { call(service, t); }
+            };
+            hits.add(h);
+            kx += side + gap;
+        }
+        float wordsW = Math.max(1, w - (row > 0 ? row + 2 * space : 0));
+        // The track in the largest type that holds it in two lines, its artist under it.
+        float headline = fs * 1.25f, titleSize = fs * 2.6f;
+        text.setTypeface(medium);
+        int lines = 1;
+        for (float size : new float[]{fs * 2.6f, fs * 2.0f, fs * 1.6f, headline}) {
+            text.setTextSize(size);
+            titleSize = size;
+            float need = text.measureText(title == null ? "" : title);
+            lines = need <= wordsW ? 1 : 2;
+            if (need <= wordsW * 1.9f) break;
+        }
+        float artistH = by.isEmpty() ? 0 : headline * 1.3f, titleLine = titleSize * 1.2f;
+        float artistTop = foot - artistH, titleTop = artistTop - lines * titleLine;
+        text.setColor(ink);
+        text.setTextSize(titleSize);
+        String t1 = title == null ? "" : title, t2 = "";
+        if (lines == 2) {
+            int cut = t1.length();
+            while (cut > 1 && text.measureText(t1.substring(0, cut)) > wordsW) cut = t1.lastIndexOf(' ', cut - 1) > 0 ? t1.lastIndexOf(' ', cut - 1) : cut - 1;
+            t2 = t1.substring(cut).trim();
+            t1 = t1.substring(0, cut).trim();
+        }
+        c.drawText(fit(t1, wordsW), x, titleTop + titleSize * 0.95f, text);
+        if (!t2.isEmpty()) c.drawText(fit(t2, wordsW), x, titleTop + titleLine + titleSize * 0.95f, text);
+        if (!by.isEmpty()) {
+            text.setTypeface(regular);
+            text.setTextSize(headline);
+            text.setColor(muted);
+            c.drawText(fit(by, wordsW), x, artistTop + headline * 0.95f, text);
+        }
+        // The volume at the top right.
+        float headW = w;
+        if (volume) {
+            final int f = t.number("supported_features") == null ? 0 : t.number("supported_features").intValue();
+            RectF plus = new RectF(x + w - key, top, x + w, top + key), minus = new RectF(plus.left - gap - key, top, plus.left - gap, top + key);
+            for (int n = 0; n < 2; n++) {
+                RectF k = n == 0 ? minus : plus;
+                fill.setColor(photo ? 0x40000000 : Style.RAISED);
+                c.drawCircle(k.centerX(), k.centerY(), key / 2, fill);
+                glyphs.setTextSize(key * 0.5f);
+                glyphs.setColor(ink);
+                c.drawText(Icons.sure(getContext(), n == 0 ? "volume-minus" : "volume-plus"), k.centerX(), k.centerY() + key * 0.18f, glyphs);
+                final boolean up = n == 1;
+                Hit h = new Hit(k);
+                h.tap = new Runnable() {
+                    public void run() { call(up ? "media_player.volume_up" : "media_player.volume_down", t); }
+                };
+                hits.add(h);
+            }
+            headW = minus.left - space - x;
+        }
+        // The speaker's icon and name at the top left, and its state where no track says it.
+        float iconSize = fs * 1.4f, nameSize = fs * 1.1f, lineSize = fs * 0.9f;
+        float linesH = nameSize * 1.25f + (line.isEmpty() ? 0 : lineSize * 1.25f), head = Math.max(iconSize, Math.max(linesH, volume ? key : 0));
+        glyphs.setTextSize(iconSize);
+        glyphs.setColor(ink);
+        glyphs.setTextAlign(Paint.Align.CENTER);
+        c.drawText(Icons.forTile(getContext(), t), x + iconSize / 2, top + head / 2 + iconSize * 0.36f, glyphs);
+        float nx = x + iconSize + gap / 2, ny = top + (head - linesH) / 2;
+        text.setTypeface(medium);
+        text.setTextSize(nameSize);
+        text.setColor(ink);
+        c.drawText(fit(t.name, headW - (nx - x)), nx, ny + nameSize * 1.0f, text);
+        if (!line.isEmpty()) {
+            text.setTypeface(regular);
+            text.setTextSize(lineSize);
+            text.setColor(muted);
+            c.drawText(fit(line, headW - (nx - x)), nx, ny + nameSize * 1.25f + lineSize, text);
+        }
+        text.setTextAlign(Paint.Align.LEFT);
+    }
+
     /** One segment per mode, the active one filled; heat and cool first, and "…" for what doesn't fit. */
     private void drawModes(Canvas c, final Tessera.Tile t, RectF band, float fs, boolean pastel) {
         boolean climate = t.domain().equals("climate");
@@ -2148,7 +2505,7 @@ public final class TileView extends View {
             }
             int ink = active ? Style.DARK_TEXT : pastel ? Style.DARK_TEXT : Style.DIM;
             String icon = climate ? modeIcon(mode) : null;
-            String label = Style.words(mode);
+            String label = Style.words(climate ? "climate" : "humidifier_mode", mode);
             boolean words = segW > band.height() * 1.4f;
             text.setTextAlign(Paint.Align.CENTER);
             text.setColor(ink);
@@ -2301,8 +2658,8 @@ public final class TileView extends View {
             glyphs.setTextSize(keyH * 0.42f);
             text.setTypeface(medium);
             text.setTextSize(keyH * 0.34f);
-            String label = lock && asking(t.entity, m.service, true) ? (m == AlarmPanel.OPEN ? "Really open?" : "Tap again") : m.label;
-            if (!label.equals(m.label)) {
+            String label = lock && asking(t.entity, m.service, true) ? (m == AlarmPanel.OPEN ? Lang.word("lock_action.open_door_confirm", "Really open?") : Lang.word("tile.tap_again", "Tap again")) : m.label();
+            if (!label.equals(m.label())) {
                 fill.setColor(Style.ORANGE);
                 c.drawRoundRect(k, keyH / 2, keyH / 2, fill);
                 fg = 0xFFFFFFFF;
@@ -2412,6 +2769,8 @@ public final class TileView extends View {
             k.trying = m;
             k.since = SystemClock.uptimeMillis();
             k.wrong = false;
+            k.wrongCode = false;
+            k.open = null;
         }
         invalidate();
     }
@@ -2469,12 +2828,15 @@ public final class TileView extends View {
         boolean bad = false;
         if (locked > 0) { line = "Try again in " + AlarmPanel.clock(locked); bad = true; }
         else if (keys.trying != null) line = "Checking…";
-        else if (keys.wrong) { line = "Nothing changed. Check the code."; bad = true; }
+        else if (keys.open != null && SystemClock.uptimeMillis() - keys.openAt < AlarmPanel.OPEN_MS) {
+            line = "Open" + (keys.open.isEmpty() ? "" : " · " + keys.open);
+            bad = true;
+        } else if (keys.wrong) { line = keys.wrongCode ? "Wrong code" : "Nothing changed. Check the code."; bad = true; }
         else if (AlarmPanel.callsForAttention(t.state)) {
             long left = AlarmPanel.secondsLeft(t);
             line = ("triggered".equals(t.state) ? "The alarm goes off" : "Pending") + (left > 0 ? " · " + AlarmPanel.clock(left) : "");
             bad = "triggered".equals(t.state);
-        } else line = "Code to " + m.label.toLowerCase(Locale.getDefault());
+        } else line = "Code to " + m.label().toLowerCase(Lang.locale());
         text.setTypeface(regular);
         text.setTextSize(fs * 0.95f);
         text.setColor(bad ? Style.RED : Style.DIM);
@@ -2553,9 +2915,12 @@ public final class TileView extends View {
         int accent = Style.accent(t);
         boolean on = Style.active(t);
 
-        // Header.
+        // Header: one rounded bar across the card, its keys as round as it (Tessera 0.4.113's capsule top bar).
         float ic = 11 * u;
-        fill.setColor(on ? withAlpha(accent, 60) : Style.RAISED);
+        RectF capsule = new RectF(r.left + pad * 0.5f, r.top + pad * 0.5f, r.right - pad * 0.5f, r.top + pad * 1.5f + ic);
+        fill.setColor(Style.RAISED);
+        c.drawRoundRect(capsule, capsule.height() / 2, capsule.height() / 2, fill);
+        fill.setColor(on ? withAlpha(accent, 60) : Style.CARD);
         c.drawCircle(r.left + pad + ic / 2, r.top + pad + ic / 2, ic / 2, fill);
         glyphs.setColor(on ? accent : Style.DIM);
         glyphs.setTextSize(ic * 0.56f);
@@ -2579,10 +2944,13 @@ public final class TileView extends View {
             };
             hits.add(back);
         }
-        glyphs.setColor(Style.DIM);
+        fill.setColor(Style.CARD);
+        float closeX = r.right - pad - ic / 2;
+        c.drawCircle(closeX, r.top + pad + ic / 2, ic / 2, fill);
+        glyphs.setColor(Style.TEXT);
         glyphs.setTextSize(6 * u);
-        c.drawText(Icons.sure(getContext(), "close"), r.right - pad - 3 * u, r.top + pad + 5 * u, glyphs);
-        Hit close = new Hit(new RectF(r.right - pad - 9 * u, r.top, r.right, r.top + pad + 10 * u));
+        c.drawText(Icons.sure(getContext(), "close"), closeX, r.top + pad + ic / 2 + 2.2f * u, glyphs);
+        Hit close = new Hit(new RectF(closeX - ic / 2 - u, r.top, r.right, r.top + pad + ic + u));
         close.tap = new Runnable() {
             public void run() {
                 // Back from a keypad goes to its card, unless the keypad is the card (the alarm goes off).
@@ -2607,7 +2975,7 @@ public final class TileView extends View {
         }
         // The sparkles key at the top right, beside the close key: the light's effects page (effects_page.h).
         if (t.domain().equals("light") && effectsOffered(t) && cardView.isEmpty()) {
-            float kx = r.right - pad - 13 * u;
+            float kx = r.right - pad - 17 * u;
             glyphs.setColor(Style.DIM);
             glyphs.setTextSize(6 * u);
             c.drawText(Icons.sure(getContext(), "creation"), kx, r.top + pad + 5 * u, glyphs);
@@ -2620,7 +2988,7 @@ public final class TileView extends View {
 
         // A light group's lamps key (group_page.h), left of the sparkles where there are any: a page with every lamp.
         if (t.domain().equals("light") && Json.arr(t.extra.get("lamps")) != null && cardView.isEmpty()) {
-            float kx = r.right - pad - (effectsOffered(t) ? 26 : 13) * u;
+            float kx = r.right - pad - (effectsOffered(t) ? 30 : 17) * u;
             glyphs.setColor(Style.DIM);
             glyphs.setTextSize(6 * u);
             c.drawText(Icons.sure(getContext(), "lightbulb-group"), kx, r.top + pad + 5 * u, glyphs);
@@ -2633,7 +3001,7 @@ public final class TileView extends View {
 
         // The library key at the top right of a player whose library opens, as Tessera's card has it.
         if (t.domain().equals("media_player") && Json.integer(t.extra, "lb") != null && cardView.isEmpty()) {
-            float kx = r.right - pad - 13 * u;
+            float kx = r.right - pad - 17 * u;
             glyphs.setColor(Style.DIM);
             glyphs.setTextSize(6 * u);
             c.drawText(Icons.sure(getContext(), "library-shelves"), kx, r.top + pad + 5 * u, glyphs);
@@ -2657,7 +3025,7 @@ public final class TileView extends View {
         if (t.domain().equals("remote") && Json.arr(t.extra.get("keys")) != null) {
             // A remote whose integration names its keys: the keypad, the power key in the top bar (render_remote_detail).
             final boolean powered = "on".equals(t.state);
-            float kx = r.right - pad - 13 * u;
+            float kx = r.right - pad - 17 * u;
             glyphs.setColor(powered ? Style.accent(t) : Style.DIM);
             glyphs.setTextSize(6 * u);
             c.drawText(Icons.glyph("F0425"), kx, r.top + pad + 5 * u, glyphs);
@@ -2672,7 +3040,7 @@ public final class TileView extends View {
         if (t.domain().equals("vacuum")) {
             drawVacuum(c, t, body);
             // The top bar's keys: suction and water at the edge beside the close key, Locate beside it.
-            float kx = r.right - pad - 13 * u;
+            float kx = r.right - pad - 17 * u;
             if (vacuum().barHow) {
                 barKey(c, kx, r.top + pad, VacuumCard.ICON_HOW, new Runnable() {
                     public void run() { vacuum().open(VacuumCard.HOW); }
@@ -3657,7 +4025,7 @@ public final class TileView extends View {
             // Unlock and Open door take a second tap (lock_panel.h); a tile set to lock only offers Lock alone.
             buttons.add(new String[]{"Lock", "lock.lock"});
             if (!"lock_only".equals(t.guard)) {
-                buttons.add(new String[]{asking(t.entity, "lock.unlock", true) ? "Tap again" : "Unlock", "lock.unlock"});
+                buttons.add(new String[]{asking(t.entity, "lock.unlock", true) ? Lang.word("tile.tap_again", "Tap again") : Lang.word("lock_action.unlock", "Unlock"), "lock.unlock"});
                 Double lf = t.number("supported_features");
                 if (lf != null && (lf.intValue() & 1) != 0)
                     buttons.add(new String[]{asking(t.entity, "lock.open", true) ? "Really open?" : "Open door", "lock.open"});
@@ -3784,13 +4152,12 @@ public final class TileView extends View {
         }
 
         if (d.equals("climate")) {
-            if (t.number("temperature") != null) {
-                drawControl(c, t, "stepper", new RectF(body.left, y, body.right, y + rowH), fs * 1.1f, accent, false);
-                text.setColor(Style.DIM);
-                text.setTypeface(regular);
-                text.setTextSize(fs * 0.9f);
-                c.drawText("Target", body.left, y + rowH * 0.62f, text);
-                y += rowH + 3 * u;
+            if (t.number("temperature") != null || (t.number("target_temp_high") != null && t.number("target_temp_low") != null)) {
+                // The calmer card (Tessera 0.4.114): the temperature set stands on the card in large digits, its - and +
+                // right beside it and "Target" under it, readable from across the room.
+                float h = Math.min(fs * 6.2f, Math.max(rowH * 1.6f, (body.bottom - y) * 0.42f));
+                cardSetpoint(c, t, new RectF(body.left, y, body.right, y + h), fs);
+                y += h + 3 * u;
             } else {
                 Double lo = t.number("target_temp_low"), hi = t.number("target_temp_high");
                 if (lo != null && hi != null) {
@@ -3804,7 +4171,7 @@ public final class TileView extends View {
             List<Object> modes = t.list("hvac_modes");
             if (modes != null) y = chips(c, t, modes, s, "climate.set_hvac_mode", "hvac_mode", body, y, fs);
             // Fan and Swing, only for a device that has them (climate_card.h), each a row of its own.
-            String[][] rows = {{"Fan", "fan_modes", "fan_mode", "climate.set_fan_mode"}, {"Swing", "swing_modes", "swing_mode", "climate.set_swing_mode"}};
+            String[][] rows = {{Lang.word("climate.fan", "Fan"), "fan_modes", "fan_mode", "climate.set_fan_mode"}, {Lang.word("climate.swing", "Swing"), "swing_modes", "swing_mode", "climate.set_swing_mode"}};
             for (String[] row : rows) {
                 // Only with its feature in Home Assistant too (Tessera 0.4.106).
                 if (!feature(t, row[1].equals("fan_modes") ? CLIMATE_FAN_MODE : CLIMATE_SWING_MODE)) continue;
@@ -3898,7 +4265,7 @@ public final class TileView extends View {
             String big = Style.stateLine(t);
             if (d.equals("weather")) {
                 Double temp = t.number("temperature");
-                big = temp == null ? Style.words(s) : Style.number(temp) + Style.degree(t) + "  " + Style.words(s);
+                big = temp == null ? Style.words("weather", s) : Style.number(temp) + Style.degree(t) + "  " + Style.words("weather", s);
             }
             if (t.entity.startsWith("screen.")) big = "Not drawn on this screen yet";
             if (big.length() > 28) text.setTextSize(fs * 1.4f);
@@ -4460,7 +4827,10 @@ public final class TileView extends View {
         for (Object o : options) {
             if (!(o instanceof String)) continue;
             final String opt = (String) o;
-            String label = Style.words(opt);
+            // Tessera's words for a thermostat's modes, fan and swing (screen.ha), else the option itself.
+            String group = field.equals("hvac_mode") ? "climate" : field.equals("fan_mode") ? "climate_fan"
+                    : field.equals("swing_mode") ? "climate_swing" : t.domain().equals("humidifier") ? "humidifier_mode" : "";
+            String label = Style.words(group, opt);
             float cw = text.measureText(label) + h;
             if (x + cw > body.right) {
                 x = body.left;
@@ -4576,6 +4946,7 @@ public final class TileView extends View {
         cardTile = -1;
         settingsOpen = false;
         calendarOpen = -1;
+        energyOpen = false;
         pictures.forget("full");
         ring = r;
         lastRing = copy(r);
@@ -5028,6 +5399,7 @@ public final class TileView extends View {
         pluginCard = null;
         settingsOpen = false;
         calendarOpen = -1;
+        energyOpen = false;
     }
 
     private void onCall(Tessera.Call c) {
@@ -5773,6 +6145,80 @@ public final class TileView extends View {
         text.setTextAlign(Paint.Align.LEFT);
     }
 
+    // ----- the button tile (Tessera 0.4.117, docs/BUTTON.md) -----
+    private ButtonTile buttons;
+    /** The button a finger is on (its key sinks), and the one that asks for a second tap and since when. */
+    private int sunk = -1, asking = -1;
+    private long askedAt;
+    private static final long ASK_MS = 4000;
+
+    private void drawButton(Canvas c, final int index, final Tessera.Tile t, RectF r, float radius, float fs, float pad, boolean tall, Hit hit) {
+        if (buttons == null) buttons = new ButtonTile();
+        final ButtonTile.Spec b = ButtonTile.Spec.of(t.options, layout.pages.size());
+        float px = mm() / 6.3f, foot = ButtonTile.foot(b.strong(), mm(), px);
+        boolean down = sunk == index;
+        ButtonTile.Cap k = ButtonTile.cap(b.color, down, b.bold, Style.isDark());
+        Bitmap photo = b.image.isEmpty() ? null : tilePictures.get(index);
+        // On its photo (darkened by Tessera where the words stand) the words and the icon are white.
+        if (photo != null) k.ink = k.soft = k.icon = 0xFFFFFF;
+        RectF face = buttons.key(c, r, radius, k, foot, down ? foot : 0, px, photo);
+        boolean ask = asking == index && SystemClock.uptimeMillis() - askedAt < ASK_MS;
+        String line = ask ? Lang.word("tile.tap_again", "Tap again") : chosenLine(t);
+        RectF in = new RectF(face.left + pad, face.top + pad * 0.6f, face.right - pad, face.bottom - pad * 0.6f);
+        String glyph = t.icon == null || t.icon.isEmpty() ? null : Icons.forTile(getContext(), t);
+        buttons.words(c, in, b.align, glyph, t.name, line, k, text, glyphs, medium, regular, fs, fs * 0.86f, fs * 1.7f,
+                Math.min(in.height() * 0.6f, fs * 3.6f), tall, 4.6f * u, px);
+        hit.button = index;
+        hit.tap = new Runnable() {
+            public void run() { pressButton(index, t, b, false); }
+        };
+        hit.hold = b.hold.any() ? new Runnable() {
+            public void run() { pressButton(index, t, b, true); }
+        } : null;
+    }
+
+    /** A tap or a hold on a button: Tessera hears it (it runs the action it keeps), then the screen's own, then the page. */
+    private void pressButton(final int index, Tessera.Tile t, ButtonTile.Spec b, boolean hold) {
+        ButtonTile.Press p = hold ? b.hold : b.tap;
+        if (!p.any() || (!hold && "none".equals(t.tap))) return;
+        long now = SystemClock.uptimeMillis();
+        if (!hold && b.ask && !(asking == index && now - askedAt < ASK_MS)) {
+            // Ask first: this tap only arms the button, and its line says so; a second one within four seconds acts.
+            asking = index;
+            askedAt = now;
+            ui.postDelayed(new Runnable() {
+                public void run() {
+                    if (asking == index && SystemClock.uptimeMillis() - askedAt >= ASK_MS) {
+                        asking = -1;
+                        invalidate();
+                    }
+                }
+            }, ASK_MS + 20);
+            invalidate();
+            return;
+        }
+        if (asking == index) asking = -1;
+        if (p.event) {
+            Map<String, String> data = new LinkedHashMap<String, String>();
+            data.put("key", b.key);
+            data.put("press", hold ? "hold" : "tap");
+            app.screen().tessera.tell("screen_button", data);
+        }
+        if (p.local.equals("back")) back();
+        else if (p.local.equals("home")) home(true);
+        else if (p.local.equals("standby")) app.screen().screenSettings.standbyByHand("a button");
+        else if (p.local.equals("settings")) openSettingsPage();
+        if (p.page > 0 && layout != null && p.page <= layout.pages.size()) {
+            if (layout.pages.get(p.page - 1).excluded) {
+                if (route.size() >= 8) route.remove(0);
+                route.add(page);
+            }
+            page = p.page - 1;
+            cardTile = -1;
+        }
+        invalidate();
+    }
+
     // ----- what a tap does (widgets/tap.go) -----
 
     private Runnable tapFor(final int index, final Tessera.Tile t, final boolean hold) {
@@ -5865,6 +6311,11 @@ public final class TileView extends View {
             return;
         }
         if (open || CARDS.contains(d)) {
+            // A device's sensor in the Energy settings (Tessera marks it `eh`): its energy history, a day at a time.
+            if (Json.integer(t.extra, "eh") != null && Json.integer(t.extra, "eh") == 1) {
+                openEnergy(EnergyHistory.DEVICE, t.entity, t.name);
+                return;
+            }
             cardTile = index;
             return;
         }
@@ -6034,6 +6485,10 @@ public final class TileView extends View {
                 lastStep = Integer.MIN_VALUE;
                 moved = false;
                 downHit = hitAt(x, y);
+                if (downHit != null && downHit.button >= 0) {
+                    sunk = downHit.button;
+                    invalidate();
+                }
                 topSwipe = y < 3 * u && !settingsOpen;
                 // Touch feedback (plugin API 0.11 on_press): a finger landed on something that takes it.
                 if (downHit != null && (downHit.tap != null || downHit.hold != null || downHit.slider != null
@@ -6092,10 +6547,18 @@ public final class TileView extends View {
                 if (Math.abs(x - downX) > 6 * u || Math.abs(y - downY) > 6 * u) {
                     ui.removeCallbacks(longPress);
                     if (Math.abs(x - downX) > 6 * u && Math.abs(x - downX) > Math.abs(y - downY)) swiping = true;
+                    if (swiping && sunk >= 0) {
+                        sunk = -1;
+                        invalidate();
+                    }
                 }
                 return true;
             case MotionEvent.ACTION_UP:
                 ui.removeCallbacks(longPress);
+                if (sunk >= 0) {
+                    sunk = -1;
+                    invalidate();
+                }
                 if (dragged != null) {
                     PluginKit.Drag d = dragged;
                     dragged = null;
@@ -6133,6 +6596,10 @@ public final class TileView extends View {
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 ui.removeCallbacks(longPress);
+                if (sunk >= 0) {
+                    sunk = -1;
+                    invalidate();
+                }
                 if (dragged != null) {
                     PluginKit.Drag d = dragged;
                     dragged = null;

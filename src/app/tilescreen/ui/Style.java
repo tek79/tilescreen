@@ -86,7 +86,9 @@ final class Style {
         String d = t.domain();
         // A remote is usable when unknown, as in Home Assistant: Android TV's (ADB, a Fire TV) never reports a state.
         return !(d.equals("sensor") || d.equals("cover") || d.equals("scene") || d.equals("button") || d.equals("input_button")
-                || d.equals("remote"));
+                || d.equals("remote")
+                // A select with no option yet (WLED's preset after the lamp turns on) still takes one (Tessera 0.4.117).
+                || d.equals("select") || d.equals("input_select"));
     }
 
     static int accent(Tessera.Tile t) {
@@ -123,6 +125,33 @@ final class Style {
         return android.graphics.Color.HSVToColor(hsv);
     }
 
+    /**
+     * A state in words for its domain (0.29.1): Tessera's word in the chosen language (Lang, its screen.ha groups), else
+     * the English below.
+     */
+    static String words(String domain, String state) {
+        if (state == null || state.isEmpty()) return "";
+        String group = domain == null ? "" : domain.equals("climate") ? "climate" : domain.equals("cover") ? "cover"
+                : domain.equals("media_player") ? "media" : domain.equals("person") || domain.equals("device_tracker") ? "person"
+                : domain.equals("sun") ? "sun" : domain.equals("vacuum") ? "vacuum" : domain.equals("weather") ? "weather"
+                : domain.equals("alarm_control_panel") ? "alarm" : domain.equals("lock") ? "lock" : domain.equals("water_heater") ? "water_heater"
+                : domain.equals("hvac_action") ? "hvac_action" : domain.equals("humidifier_action") ? "humidifier_action"
+                : domain.equals("climate_fan") ? "climate_fan" : domain.equals("climate_swing") ? "climate_swing" : "";
+        String english = domain != null && domain.equals("vacuum") ? VacuumCard.stateWord(state) : words(state);
+        if (!group.isEmpty()) {
+            String w = Lang.word(group + "." + state.replace('-', '_'), null);
+            if (w != null) return w;
+        }
+        if (state.equals("on") || state.equals("off") || state.equals("unavailable")) return Lang.word(state, english);
+        return english;
+    }
+
+    /** The tile's own state in words: Home Assistant's own word where Tessera sent one (x.w, in the same language). */
+    static String stateWord(Tessera.Tile t) {
+        String w = Json.str(t.extra, "w");
+        return w != null && !w.isEmpty() ? w : words(t.domain(), t.state);
+    }
+
     static String words(String state) {
         if (state == null || state.isEmpty()) return "";
         if (state.equals("on")) return "On";
@@ -136,7 +165,7 @@ final class Style {
         if (state.equals("partlycloudy")) return "Partly cloudy";
         if (state.equals("clear-night")) return "Clear";
         String s = state.replace('_', ' ').replace('-', ' ');
-        return s.substring(0, 1).toUpperCase(Locale.getDefault()) + s.substring(1);
+        return s.substring(0, 1).toUpperCase(Lang.locale()) + s.substring(1);
     }
 
     static String number(Double v) {
@@ -214,11 +243,11 @@ final class Style {
         StringBuilder b = new StringBuilder();
         String unit = degree(t);
         if ("off".equals(t.state)) {
-            add(b, "Off");
+            add(b, words("climate", "off"));
         } else {
-            if ((parts & CLIMATE_MODE) != 0) add(b, words(t.state));
+            if ((parts & CLIMATE_MODE) != 0) add(b, words("climate", t.state));
             String action = t.text("hvac_action");
-            if ((parts & CLIMATE_ACTION) != 0 && action != null && !action.isEmpty()) add(b, words(action));
+            if ((parts & CLIMATE_ACTION) != 0 && action != null && !action.isEmpty()) add(b, words("hvac_action", action));
             if ((parts & CLIMATE_TARGET) != 0 && !stepper) {
                 Double target = t.number("temperature"), lo = t.number("target_temp_low"), hi = t.number("target_temp_high");
                 if (target != null) add(b, number(target) + unit);
@@ -226,7 +255,7 @@ final class Style {
             }
         }
         Double cur = t.number("current_temperature");
-        if ((parts & CLIMATE_NOW) != 0 && cur != null) add(b, "Now " + number(cur) + unit);
+        if ((parts & CLIMATE_NOW) != 0 && cur != null) add(b, Lang.word("climate.now", "Now {value}").replace("{value}", number(cur) + unit));
         return b.toString();
     }
 
@@ -238,7 +267,7 @@ final class Style {
 
     static String stateLine(Tessera.Tile t) {
         String d = t.domain(), s = t.state;
-        if (unavailable(t)) return words(s);
+        if (unavailable(t)) return words(d, s);
         // The sun says when it rises and sets, where the add-on sent the times (runtime_tiles.h).
         if (d.equals("sun") && Json.str(t.extra, "rise") != null && Json.str(t.extra, "set") != null) {
             return clockText(Json.str(t.extra, "rise")) + " - " + clockText(Json.str(t.extra, "set"));
@@ -249,33 +278,33 @@ final class Style {
         // An automation set to run on a tap says what a script's button says, and Off while it is switched off.
         if (d.equals("automation") && "run".equals(t.tap)) {
             boolean running = Boolean.TRUE.equals(Json.bool(t.extra, "run"));
-            return running ? "Running…" : "off".equals(s) ? "Off" : runLine(t, false);
+            return running ? "Running…" : "off".equals(s) ? words(d, s) : runLine(t, false);
         }
         if (d.equals("light")) {
             Double b = t.number("brightness");
             if ("on".equals(s) && b != null) return Math.round(b / 255.0 * 100) + "%";
-            return words(s);
+            return stateWord(t);
         }
         if (d.equals("fan")) {
             Double p = t.number("percentage");
             if ("on".equals(s) && p != null) return number(p) + "%";
-            return words(s);
+            return stateWord(t);
         }
         if (d.equals("cover")) {
             Double p = t.number("current_position");
-            if (p != null && p > 0 && p < 100) return words(s) + " · " + number(p) + "%";
-            return words(s);
+            if (p != null && p > 0 && p < 100) return stateWord(t) + " · " + number(p) + "%";
+            return stateWord(t);
         }
         if (d.equals("climate")) return climateLine(t, climateParts(t.sub), false, 0);
         if (d.equals("media_player")) {
             String title = t.text("media_title");
             if (title != null && !title.isEmpty() && ("playing".equals(s) || "paused".equals(s))) return title;
-            return words(s);
+            return stateWord(t);
         }
         if (d.equals("weather")) {
             Double temp = t.number("temperature");
             String unit = t.text("temperature_unit");
-            return words(s) + (temp == null ? "" : " · " + number(temp) + (unit == null ? "°" : unit));
+            return stateWord(t) + (temp == null ? "" : " · " + number(temp) + (unit == null ? "°" : unit));
         }
         if (d.equals("sensor") || d.equals("number") || d.equals("input_number")) {
             String unit = t.text("unit_of_measurement");
@@ -283,27 +312,31 @@ final class Style {
         }
         if (d.equals("vacuum")) {
             double b = VacuumCard.battery(t);
-            return VacuumCard.stateWord(s) + (Double.isNaN(b) ? "" : " · " + Math.round(b) + "%");
+            return stateWord(t) + (Double.isNaN(b) ? "" : " · " + Math.round(b) + "%");
         }
         if (d.equals("timer")) {
             String r = t.text("remaining");
-            return words(s) + (r != null && !"idle".equals(s) ? " · " + r : "");
+            return words(d, s) + (r != null && !"idle".equals(s) ? " · " + r : "");
         }
         if (d.equals("binary_sensor")) {
             String dc = t.text("device_class");
             boolean on = "on".equals(s);
-            if ("door".equals(dc) || "window".equals(dc) || "garage_door".equals(dc) || "opening".equals(dc)) return on ? "Open" : "Closed";
-            if ("motion".equals(dc) || "occupancy".equals(dc) || "presence".equals(dc)) return on ? "Detected" : "Clear";
-            if ("moisture".equals(dc)) return on ? "Wet" : "Dry";
-            if ("lock".equals(dc)) return on ? "Unlocked" : "Locked";
-            if ("connectivity".equals(dc)) return on ? "Connected" : "Disconnected";
-            if ("battery".equals(dc)) return on ? "Low" : "Normal";
-            if ("problem".equals(dc) || "safety".equals(dc) || "smoke".equals(dc) || "gas".equals(dc)) return on ? "Detected" : "OK";
-            return words(s);
+            if (!on && !"off".equals(s)) return stateWord(t);
+            String english = null;
+            if ("door".equals(dc) || "window".equals(dc) || "garage_door".equals(dc) || "opening".equals(dc)) english = on ? "Open" : "Closed";
+            else if ("motion".equals(dc) || "occupancy".equals(dc) || "presence".equals(dc)) english = on ? "Detected" : "Clear";
+            else if ("moisture".equals(dc)) english = on ? "Wet" : "Dry";
+            else if ("lock".equals(dc)) english = on ? "Unlocked" : "Locked";
+            else if ("connectivity".equals(dc)) english = on ? "Connected" : "Disconnected";
+            else if ("battery".equals(dc)) english = on ? "Low" : "Normal";
+            else if ("problem".equals(dc) || "safety".equals(dc) || "smoke".equals(dc) || "gas".equals(dc)) english = on ? "Detected" : "OK";
+            // Tessera's word for the device class (presence says Home and Away there), else the English above.
+            String w = dc == null || dc.isEmpty() ? null : Lang.word("binary." + dc + (on ? "_on" : "_off"), null);
+            return w != null ? w : english != null ? english : words(d, s);
         }
         if (d.equals("scene") || d.equals("script") || d.equals("button") || d.equals("input_button")) return "";
         if (t.entity.startsWith("screen.")) return "";
-        return words(s);
+        return stateWord(t);
     }
 
     static String degree(Tessera.Tile t) {

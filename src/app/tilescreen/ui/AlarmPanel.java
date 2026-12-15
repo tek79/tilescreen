@@ -21,10 +21,17 @@ final class AlarmPanel {
 
     /** One mode the card offers: the state it leads to, the action that sets it, its icon, its feature bit (0: disarm). */
     static final class Mode {
-        final String state, service, icon, label;
+        final String state, service, icon, english;
         final int feature;
         Mode(String state, String service, String icon, String label, int feature) {
-            this.state = state; this.service = service; this.icon = icon; this.label = label; this.feature = feature;
+            this.state = state; this.service = service; this.icon = icon; this.english = label; this.feature = feature;
+        }
+
+        /** Its key's word in the chosen language (Tessera's alarm_mode, alarm_action and lock_action), else English. */
+        String label() {
+            String key = service.startsWith("lock.") ? "lock_action." + service.substring(5)
+                    : state.equals("disarmed") ? "alarm_action.disarm" : "alarm_mode." + state;
+            return Lang.word(key, english);
         }
     }
 
@@ -157,7 +164,7 @@ final class AlarmPanel {
 
     // ---- an attempt with a code, and the keypad's lock after wrong ones, per entity ----
 
-    static final long ATTEMPT_WAIT_MS = 10000;
+    static final long ATTEMPT_WAIT_MS = 10000, OPEN_MS = 6000;
     static final int FREE_TRIES = 3;
     static final long FIRST_LOCK_S = 30, MAX_LOCK_S = 900;
 
@@ -174,6 +181,10 @@ final class AlarmPanel {
         Mode trying;            // an attempt with a code, until it is settled
         long since;             // uptime ms
         boolean wrong;          // the last attempt failed
+        long told;              // the last refusal the integration told (Alarmo's, x.af), so one sent again counts once
+        boolean wrongCode;      // the integration said the code was wrong
+        String open;            // what stood open when it would not arm (x.af), shown for OPEN_MS
+        long openAt;
 
         long lockedFor(long now) { return lockedUntil > now ? (lockedUntil - now + 999) / 1000 : 0; }
 

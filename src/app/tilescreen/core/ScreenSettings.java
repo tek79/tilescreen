@@ -76,6 +76,15 @@ public final class ScreenSettings {
     private int iconToggles = 0;
     /** Rolling text (0.28.0): a tile's name or second line too long for it rolls by, as on Tessera 0.4.111; off, it ends in "…". */
     private int rollingText = 1;
+    /** The language of the state words and the dates (0.29.1): 0 the tablet's own, else one of Tessera's (LANGUAGES). Told
+     *  to Tessera by the "Screen language" sensor, so the words it sends come in it too. */
+    private int language = 0;
+    public static final String[] LANGUAGE_CODES = {"", "de", "en", "en-GB", "es", "fr", "hu", "it", "nl", "pl", "pt", "ru"};
+    public static final String[] LANGUAGES = {"Automatic", "Deutsch", "English", "English (UK)", "Español", "Français", "Magyar",
+            "Italiano", "Nederlands", "Polski", "Português", "Русский"};
+    /** Shift the screensaver (0.29.0): the clock faces move a millimetre along a slow circle every minute against burn-in,
+     *  as Tessera did before 0.4.117; off (the default, as Tessera now), a face stands still in the middle. */
+    private int saverShift = 0;
     /** The app's own too: Android's brightness (auto, if the tablet has a light sensor) while awake; standby still dims. */
     private int systemBrightness = 0;
     /** The app's own too: picking the tablet up (its accelerometer) wakes it from standby. */
@@ -94,7 +103,7 @@ public final class ScreenSettings {
     public volatile Runnable onSleep;
 
     private final EspDevice.Number eBrightness, eStandbyBrightness, eNightBrightness, eStandbySeconds, eAutoHomeSeconds;
-    private final EspDevice.Switch eStandby, eNight, eDark, eAutoHome, eHomeOnStandby, eSwipe, ePageButtons, eHomeButton, eLoopPages, eCallRingtone, eCallSwitching, eDoNotDisturb, eAndroidSaver, eIconToggles, eRollingText, eSystemBrightness, eLiftWake, eBatteryDark, eTapSound, eWasteInBar;
+    private final EspDevice.Switch eStandby, eNight, eDark, eAutoHome, eHomeOnStandby, eSwipe, ePageButtons, eHomeButton, eLoopPages, eCallRingtone, eCallSwitching, eDoNotDisturb, eAndroidSaver, eIconToggles, eRollingText, eSaverShift, eSystemBrightness, eLiftWake, eBatteryDark, eTapSound, eWasteInBar;
     private final EspDevice.Number eWasteDays;
     private final EspDevice.Time eNightStart, eNightEnd;
     private final EspDevice.Select eRotation;
@@ -143,6 +152,18 @@ public final class ScreenSettings {
         eAndroidSaver = toggle(device, "use_android_screensaver", "Use Android screensaver", "mdi:android", "android_saver");
         eIconToggles = toggle(device, "icon_toggles_tap_opens", "Icon toggles, tap opens controls", "mdi:gesture-tap-button", "icon_toggles");
         eRollingText = toggle(device, "rolling_text", "Rolling text", "mdi:text-recognition", "rolling_text");
+        eSaverShift = toggle(device, "screensaver_shift", "Shift the screensaver", "mdi:arrow-all", "saver_shift");
+        eLanguage = new EspDevice.Select("language", "Language", LANGUAGES);
+        eLanguage.icon = "mdi:translate";
+        eLanguage.category = EspDevice.CATEGORY_CONFIG;
+        eLanguage.onSet = new EspDevice.Select.OnSet() {
+            public void set(String option) {
+                int i = java.util.Arrays.asList(LANGUAGES).indexOf(option);
+                if (i >= 0) ScreenSettings.this.set("language", i);
+                else publish();
+            }
+        };
+        device.add(eLanguage);
         eSystemBrightness = toggle(device, "android_brightness_while_awake", "Android brightness", "mdi:brightness-auto", "system_brightness");
         eBatteryDark = toggle(device, "screen_off_in_standby_on_battery", "Screen off in standby on battery", "mdi:battery-off-outline", "battery_dark");
         // The plugins' own settings, named as their plugin.yaml names them so Tessera's editor finds them by name.
@@ -259,6 +280,9 @@ public final class ScreenSettings {
     private EspDevice.Select eCameraField, eCameraSide;
     /** A camera setting changed (the camera starts, stops or turns). */
     public volatile Runnable onCamera;
+    /** Runs when the language changes. */
+    public volatile Runnable onLanguage;
+    private final EspDevice.Select eLanguage;
 
     /**
      * Screen camera's settings (Tessera's screen_camera plugin, named as its plugin.yaml names them): only on a tablet
@@ -468,6 +492,10 @@ public final class ScreenSettings {
             Runnable b = onBluetooth;
             if (b != null) b.run();
         }
+        if (key.equals("language")) {
+            Runnable l = onLanguage;
+            if (l != null) l.run();
+        }
         if (key.startsWith("camera_")) {
             Runnable c = onCamera;
             if (c != null) c.run();
@@ -534,6 +562,8 @@ public final class ScreenSettings {
             lastTouch = System.currentTimeMillis();
         } else if (key.equals("icon_toggles")) iconToggles = flag(value);
         else if (key.equals("rolling_text")) rollingText = flag(value);
+        else if (key.equals("saver_shift")) saverShift = flag(value);
+        else if (key.equals("language")) language = clamp(value, 0, LANGUAGES.length - 1);
         else if (key.equals("system_brightness")) systemBrightness = flag(value);
         else if (key.equals("lift_wake")) liftWake = flag(value);
         else if (key.equals("battery_dark")) batteryDark = flag(value);
@@ -585,6 +615,8 @@ public final class ScreenSettings {
         m.put("android_saver", (double) androidSaver);
         m.put("icon_toggles", (double) iconToggles);
         m.put("rolling_text", (double) rollingText);
+        m.put("saver_shift", (double) saverShift);
+        m.put("language", (double) language);
         m.put("system_brightness", (double) systemBrightness);
         m.put("lift_wake", (double) liftWake);
         m.put("battery_dark", (double) batteryDark);
@@ -654,6 +686,8 @@ public final class ScreenSettings {
         eAndroidSaver.set(as != 0);
         eIconToggles.set(it != 0);
         eRollingText.set(rollingText());
+        eSaverShift.set(saverShift());
+        eLanguage.set(LANGUAGES[languageIndex()]);
         eSystemBrightness.set(sys != 0);
         eLiftWake.set(lw != 0);
         eBatteryDark.set(bd != 0);
@@ -705,6 +739,8 @@ public final class ScreenSettings {
         if (key.equals("android_saver")) return androidSaver;
         if (key.equals("icon_toggles")) return iconToggles;
         if (key.equals("rolling_text")) return rollingText;
+        if (key.equals("saver_shift")) return saverShift;
+        if (key.equals("language")) return language;
         if (key.equals("system_brightness")) return systemBrightness;
         if (key.equals("lift_wake")) return liftWake;
         if (key.equals("battery_dark")) return batteryDark;
@@ -739,6 +775,10 @@ public final class ScreenSettings {
 
     public synchronized boolean iconToggles() { return iconToggles != 0; }
     public synchronized boolean rollingText() { return rollingText != 0; }
+    public synchronized boolean saverShift() { return saverShift != 0; }
+    public synchronized int languageIndex() { return language; }
+    /** The language chosen, "" for the tablet's own. */
+    public synchronized String languageCode() { return LANGUAGE_CODES[language]; }
 
     /** Whether Android sets the brightness: awake always, and in standby while the tablet charges. */
     /** Android brightness: awake always (also with Use Android screensaver, 0.27.0); in standby see apply(). */
