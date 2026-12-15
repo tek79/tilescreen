@@ -4,6 +4,7 @@ public class RectF {
     public RectF() {}
     public RectF(float l, float t, float r, float b) { left = l; top = t; right = r; bottom = b; }
     public RectF(RectF o) { this(o.left, o.top, o.right, o.bottom); }
+    public void set(float l, float t, float r, float b) { left = l; top = t; right = r; bottom = b; }
     public final float width() { return right - left; }
     public final float height() { return bottom - top; }
     public final float centerX() { return (left + right) / 2; }

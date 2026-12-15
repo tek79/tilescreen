@@ -30,6 +30,9 @@ public class Canvas {
                 center ? java.awt.geom.Arc2D.PIE : java.awt.geom.Arc2D.OPEN), p);
     }
     public void drawPath(Path path, Paint p) { shape(path.p, p); }
+    public void drawBitmap(Bitmap b, float x, float y, Paint p) {
+        drawBitmap(b, new Rect(0, 0, b.getWidth(), b.getHeight()), new RectF(x, y, x + b.getWidth(), y + b.getHeight()), p);
+    }
     public void drawBitmap(Bitmap b, Rect src, RectF dst, Paint p) {
         g.drawImage(b.img, Math.round(dst.left), Math.round(dst.top), Math.round(dst.right), Math.round(dst.bottom),
                 src.left, src.top, src.right, src.bottom, null);

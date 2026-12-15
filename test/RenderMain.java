@@ -253,6 +253,24 @@ public class RenderMain {
         s.node = "kitchen-fire"; s.friendly = "Kitchen Fire"; s.mac = "AA:BB:CC:DD:EE:02";
         app.screen = new Screen(s, app.shape(), null, null, null, new EspDevice.Logger() { public void log(String l) { System.out.println("[log] " + l); } });
         if (System.getenv("BATTERY") != null) app.screen.battery(87, "discharging", "none");
+        // The language as App wires it: the chosen one used and told to Tessera.
+        final Screen screenForLanguage = app.screen;
+        screenForLanguage.screenSettings.onLanguage = new Runnable() {
+            public void run() {
+                try {
+                    Object code = Class.forName("app.tilescreen.ui.Lang").getMethod("use", String.class).invoke(null, screenForLanguage.screenSettings.languageCode());
+                    screenForLanguage.language((String) code);
+                } catch (Exception e) { throw new RuntimeException(e); }
+            }
+        };
+        // The glass's density (SaverView.dpi), as the activity sets it: DPI=149 is a 10.1-inch 1280 x 800.
+        // The state words (assets/states.json) in the language TS_LANG names, "" for the machine's own.
+        {
+            Class<?> lang = Class.forName("app.tilescreen.ui.Lang");
+            lang.getMethod("load", java.io.InputStream.class).invoke(null, new java.io.FileInputStream("assets/states.json"));
+            lang.getMethod("use", String.class).invoke(null, System.getenv("TS_LANG") == null ? "" : System.getenv("TS_LANG"));
+        }
+        if (System.getenv("DPI") != null) Class.forName("app.tilescreen.ui.SaverView").getField("dpi").setFloat(null, Float.parseFloat(System.getenv("DPI")));
         if (System.getenv("VOICE") != null) {
             // A microphone that gives a tone in 20 ms parts, for the voice assistant's tests.
             Tessera.hasMicrophone = true;
