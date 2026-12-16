@@ -54,6 +54,8 @@ final class ButtonTile {
         /** 0 middle, 1 left, 2 right. */
         int align;
         String image = "", key = "";
+        /** The name's Text size (ts, Tessera 0.4.119): 0 automatic, 1 S, 2 M, 3 L, 4 XL. */
+        int size;
 
         static Spec of(Map<String, Object> o, int pages) {
             Spec s = new Spec();
@@ -69,6 +71,8 @@ final class ButtonTile {
             s.image = bi == null ? "" : bi;
             String bk = Json.str(o, "bk");
             s.key = bk == null ? "" : bk;
+            String ts = Json.str(o, "ts");
+            s.size = "s".equals(ts) ? 1 : "m".equals(ts) ? 2 : "l".equals(ts) ? 3 : "xl".equals(ts) ? 4 : 0;
             return s;
         }
 
@@ -76,10 +80,9 @@ final class ButtonTile {
         boolean strong() { return color == 0xFFFFFF || color == 0 || (bold && color >= 0); }
     }
 
-    /** How high a key stands on its foot (foot_of): a bold key a little higher. */
-    static float foot(boolean strong, float mm, float px) { return strong ? Math.max(5 * px, (3 * mm + 1) / 2) : Math.max(4 * px, mm); }
+    /** How deep a key's edge is (foot_of, 0.4.119): half a millimetre of its own colour, for every key. */
+    static float foot(boolean strong, float mm, float px) { return Math.max(2 * px, mm / 2); }
 
-    // ---- colours (theme_lit.h)
     static int mix(int a, int b, int weight) {
         int out = 0;
         for (int shift = 16; shift >= 0; shift -= 8) {
@@ -151,18 +154,31 @@ final class ButtonTile {
             else c.ink = 0x1C1C1C;
             c.soft = c.icon = c.ink;
         }
-        boolean pure = white || black, strong = pure || (bold && !neutral);
+        // As flat as the cards (Tessera 0.4.119, theme_lit cap): no light from above and no shadow, a thin line around
+        // the face and its edge, the edge's colour from the key at rest.
+        boolean strong = white || black || (bold && !neutral);
+        int rest = face;
         if (down) face = black ? mix(0xFFFFFF, face, 22) : mix(dark && !strong ? 0xFFFFFF : 0x000000, face, 14);
         c.face = face;
-        c.top = down || pure ? face : mix(0xFFFFFF, face, strong ? 26 : dark ? 14 : 0);
-        c.foot = neutral ? mix(0x000000, face, dark ? 120 : 52) : black ? 0x404040 : white ? 0xBDBDBD
-                : bold ? mix(0x000000, face, 92) : tint(rgb, dark ? 120 : 130, dark, card);
-        boolean lined = (neutral && !dark) || (white && !dark) || (black && dark);
-        c.line = lined && !black ? Style.LINE & 0xFFFFFF : c.foot;
-        c.rim = lined ? 1 : 0;
-        c.shadow = strong ? (dark ? 140 : 70) : dark ? 120 : 45;
+        c.top = face;
+        c.foot = neutral ? mix(0x000000, rest, dark ? 120 : 52) : black ? 0x404040 : white ? 0xBDBDBD
+                : bold ? mix(0x000000, rest, 92) : tint(rgb, dark ? 120 : 130, dark, card);
+        c.line = neutral ? Style.LINE & 0xFFFFFF : black && dark ? c.foot : dark ? mix(rest, 0xFFFFFF, 232) : mix(rest, 0x000000, 220);
+        c.rim = 1;
+        c.shadow = 0;
         return c;
     }
+
+    /** Where a name too long for its key goes to roll by (the page's roll layer), as a tile's long name does. */
+    interface Roller {
+        /** Rolls `s` in the text paint's look at `baseline` within [x, x + width); false where it cannot (it is cut). */
+        boolean roll(String s, float x, float baseline, float width);
+    }
+
+    /** Set by the view for each key it draws: its name's chosen size steps (S, M, L, XL; 0 for none) and its roller. */
+    float[] steps;
+    int size;
+    Roller roller;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -231,9 +247,16 @@ final class ButtonTile {
                float headline, float px) {
         boolean hasIcon = glyph != null && !glyph.isEmpty(), hasName = name != null && !name.isEmpty(), hasLine = line != null && !line.isEmpty();
         float w = in.width(), h = in.height();
-        // A key two rows tall says its name in the page's headline size where the whole name fits.
         text.setTypeface(nameFace);
-        if (tall && hasName && headline > nameSize) {
+        if (size > 0 && steps != null) {
+            // The Text size chosen (0.4.119): its step, or the largest step that stands on the face.
+            for (int i = Math.min(size, steps.length) - 1; i >= 0; i--) {
+                if (steps[i] <= 0) continue;
+                nameSize = steps[i];
+                if (steps[i] * 1.25f <= h) break;
+            }
+        } else if (tall && hasName && headline > nameSize) {
+            // A key two rows tall says its name in the page's headline size where the whole name fits.
             text.setTextSize(headline);
             if (text.measureText(name) <= w) nameSize = headline;
         }
@@ -255,7 +278,7 @@ final class ButtonTile {
             if (icon) drawGlyph(c, glyph, x0 + iw / 2, in.centerY(), ih, k.icon, glyphs);
             float tx = align == 1 ? in.left + iw + (icon ? gap : 0) : in.left;
             float y = in.top + (h - (nameH + lh)) / 2;
-            if (hasName) { put(c, name, tx, y, textW, nameSize, nameH, k.ink, nameFace, a, text); y += nameH; }
+            if (hasName) { putName(c, name, tx, y, textW, nameSize, nameH, k.ink, nameFace, a, text); y += nameH; }
             if (showLine) put(c, line, tx, y, textW, lineSize, lh, k.soft, lineFace, a, text);
             return;
         }
@@ -265,7 +288,7 @@ final class ButtonTile {
             drawGlyph(c, glyph, cx, y + ih / 2, ih, k.icon, glyphs);
             y += ih + (hasName || showLine ? gap : 0);
         }
-        if (hasName) { put(c, name, in.left, y, w, nameSize, nameH, k.ink, nameFace, a, text); y += nameH; }
+        if (hasName) { putName(c, name, in.left, y, w, nameSize, nameH, k.ink, nameFace, a, text); y += nameH; }
         if (showLine) put(c, line, in.left, y, w, lineSize, lh, k.soft, lineFace, a, text);
     }
 
@@ -279,6 +302,16 @@ final class ButtonTile {
         glyphs.setColor(0xFF000000 | color);
         glyphs.setTextAlign(Paint.Align.CENTER);
         c.drawText(glyph, cx, cy + size * 0.36f, glyphs);
+    }
+
+    /** The name: where it is longer than its box and the page rolls lines, it rolls by; else as put. */
+    private void putName(Canvas c, String s, float x, float top, float w, float size, float lineH, int color, Typeface face,
+                         Paint.Align align, TextPaint text) {
+        text.setTypeface(face);
+        text.setTextSize(size);
+        text.setColor(0xFF000000 | color);
+        if (roller != null && text.measureText(s) > w && roller.roll(s, x, top + lineH / 2 + size * 0.36f, w)) return;
+        put(c, s, x, top, w, size, lineH, color, face, align, text);
     }
 
     /** One line in its box: cut with "…" where it is longer than the box. */

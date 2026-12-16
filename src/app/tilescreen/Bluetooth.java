@@ -127,6 +127,14 @@ final class Bluetooth implements BleProxy.Radio {
             problem = "Bluetooth is off";
             return false; // adapterState starts the scan once it is on
         }
+        if (Build.VERSION.SDK_INT >= 23
+                && app.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && app.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            // Android 6 and later give a scan no results without it (Settings -> Apps -> Tile Screen -> Permissions).
+            problem = "Location isn't allowed for Tile Screen";
+            app.log("bluetooth: Location isn't allowed for Tile Screen, so a scan would hear nothing");
+            return false;
+        }
         if (Build.VERSION.SDK_INT >= 23 && !locationOn()) {
             if (!turnLocationOn()) {
                 problem = "Location is off";

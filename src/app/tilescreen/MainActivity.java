@@ -138,10 +138,67 @@ public final class MainActivity extends Activity implements Screen.Ui, ScreenSet
         return v;
     }
 
+    /**
+     * On Android 6 and later, the permissions the tablet's hardware calls for (the microphone, the camera, and location for
+     * the Bluetooth proxy's scans) are asked for once per version of the app; those not allowed are left alone (Android's
+     * Settings -> Apps -> Tile Screen -> Permissions allows them later). Anything allowed rebuilds the screen, so the
+     * microphone, camera or proxy it needs comes up.
+     */
+    private boolean asking;
+
+    private void askPermissions() {
+        if (Build.VERSION.SDK_INT < 23 || asking) return;
+        int version;
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            version = 0;
+        }
+        if (app.prefs().getInt("permissions_asked", 0) == version) return;
+        android.content.pm.PackageManager pm = getPackageManager();
+        java.util.List<String> want = new java.util.ArrayList<String>();
+        if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_MICROPHONE)) want.add(android.Manifest.permission.RECORD_AUDIO);
+        if (pm.hasSystemFeature("android.hardware.camera.any") || pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA)
+                || pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_FRONT))
+            want.add(android.Manifest.permission.CAMERA);
+        if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE)) {
+            want.add(android.Manifest.permission.ACCESS_FINE_LOCATION);
+            want.add(android.Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        java.util.List<String> missing = new java.util.ArrayList<String>();
+        for (String w : want) if (checkSelfPermission(w) != android.content.pm.PackageManager.PERMISSION_GRANTED) missing.add(w);
+        app.prefs().edit().putInt("permissions_asked", version).apply();
+        if (missing.isEmpty()) return;
+        asking = true;
+        app.log("permissions: asking for " + missing);
+        requestPermissions(missing.toArray(new String[0]), 7);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code != 7) return;
+        asking = false;
+        StringBuilder allowed = new StringBuilder(), refused = new StringBuilder();
+        for (int i = 0; i < permissions.length && i < results.length; i++) {
+            String name = permissions[i].substring(permissions[i].lastIndexOf('.') + 1);
+            (results[i] == android.content.pm.PackageManager.PERMISSION_GRANTED ? allowed : refused).append(allowed.length() > 0 ? " " : "").append(name);
+        }
+        app.log("permissions: allowed [" + allowed + "], not allowed [" + refused + "]");
+        if (allowed.length() > 0) {
+            // The microphone, camera and proxy are set up with the screen: build it again with what is now allowed.
+            app.restart();
+            Screen s = app.screen();
+            s.setUi(this);
+            s.screenSettings.setUi(this);
+            view.changed();
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
+        askPermissions();
         if (rolls != null) rolls.moving(!lastDimmed);
         app.screen().screenSettings.seen();
         immersive();

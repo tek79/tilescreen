@@ -128,13 +128,21 @@ public final class Rtsp {
                 Socket sock = server.accept();
                 if (viewers.size() >= MAX_VIEWERS) {
                     // The place of a connection that never played goes to the newcomer; only when all play is it refused.
+                    // Then the place of a viewer that went away without closing its connection (Home Assistant does that
+                    // when it gives a stream up): nothing heard from it for 75 s, or its connection took nothing for 15 s
+                    // (screen_camera 0.7.4). Whoever really watches keeps their place, however long.
                     Viewer idle = null;
+                    long now = System.currentTimeMillis();
                     for (Viewer v : viewers) if (!v.playing) idle = v;
+                    if (idle == null) for (Viewer v : viewers) if (v.stale(now)) idle = v;
                     if (idle == null) {
-                        log.log("video: a viewer was refused: " + MAX_VIEWERS + " watch already");
+                        StringBuilder heard = new StringBuilder();
+                        for (Viewer v : viewers) heard.append(heard.length() == 0 ? "" : ", ").append((now - v.heardAt) / 1000).append(" s");
+                        log.log("video: a viewer was refused: " + MAX_VIEWERS + " watch already (last heard " + heard + " ago)");
                         sock.close();
                         continue;
                     }
+                    if (idle.playing) log.log("video: " + idle.who() + " went away without closing; its place is free");
                     idle.close();
                 }
                 sock.setTcpNoDelay(true);
@@ -233,6 +241,13 @@ public final class Rtsp {
         int videoQueued;
         Thread sender;
         long reportsAt;
+        /** When the viewer last sent anything (a request, RTCP); when a write began that has not ended (0: none). */
+        volatile long heardAt = System.currentTimeMillis(), writingSince;
+
+        boolean stale(long now) {
+            long w = writingSince;
+            return now - heardAt > 75000 || (w != 0 && now - w > 15000);
+        }
 
         /** "a viewer at 192.168.1.20", for the log: who keeps a camera on can be found. */
         String who() {
@@ -267,6 +282,7 @@ public final class Rtsp {
                 while (!closed) {
                     int c = in.read();
                     if (c < 0) break;
+                    heardAt = System.currentTimeMillis();
                     if (c == '$' && req.length() == 0) {
                         // RTCP from the viewer over the connection: skipped.
                         readFully(in, head, 0, 3);
@@ -510,8 +526,10 @@ public final class Rtsp {
                     }
                     if (n > 0) {
                         synchronized (out) {
+                            writingSince = System.currentTimeMillis();
                             out.write(batch, 0, n);
                             out.flush();
+                            writingSince = 0;
                         }
                     }
                 }

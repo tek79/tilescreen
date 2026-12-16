@@ -8,7 +8,7 @@ It is built for low-memory tablets such as the 5th-gen Fire 7 running LineageOS.
 view and no Home Assistant app inside it: a small native app draws the tiles itself. It should run
 on Android 4.2 and later.
 
-This guide covers version 0.29.1.
+This guide covers version 0.30.1.
 
 ## 1. Install it on the tablet
 
@@ -20,6 +20,9 @@ You need to sideload the APK once per tablet. Pick whichever way is easier.
    Android asks when you open the file and lets you allow your file manager.
 3. Open the APK in the Files app and tap **Install**. On Android 6, the file browser in Settings → Storage may say
    it can't open the file; open it from the tablet maker's own file manager instead.
+   On Android 14 and later with Google Play, Play Protect may warn about an app from outside the store; choose to
+   install it anyway (under **More details** on some versions). Before 0.30.1 the app couldn't be installed on Android
+   14 or 15 at all.
 
 **With a computer (adb)**
 1. On the tablet, open Settings → About tablet and tap **Build number** seven times. Then open
@@ -30,10 +33,14 @@ You need to sideload the APK once per tablet. Pick whichever way is easier.
 
 Open **Tile Screen**. The first time you press the Home button, Android asks which home app to
 use. Choose Tile Screen and **Always** to make it a kiosk that starts at boot. It also starts by
-itself after a reboot.
+itself after a reboot; on Android 10 and later only as the home app, since Android no longer lets an app open itself in
+the background. On a device that won't let you change the home app (some desk phones), open it by hand after a reboot.
 
-Android grants the app's permissions when it is installed; the README's **Other Android permissions** says what each is
-for. One of them is the microphone, for Talk, calls and the voice assistant. With the assistant's wake word on, other
+On Android 6 and later the app asks, the first time it opens after an install or update, for the microphone, the camera
+and location (location only for the Bluetooth proxy's scans; the app never reads where the tablet is), each only where
+the tablet has that hardware. Tap **Allow** for what you use; whatever you don't allow stays off. To allow it later, use
+Android's Settings → Apps → Tile Screen → Permissions and restart the app. On Android 5.1 and older Android grants them
+at install. The README's **Other Android permissions** says what each is for. One of them is the microphone, for Talk, calls and the voice assistant. With the assistant's wake word on, other
 apps on the tablet may not be able to record: see **Sharing the microphone** below.
 
 ## 2. Add it to Home Assistant
@@ -107,6 +114,9 @@ then scrolls past slowly, round and round, and fades out at its ends instead of 
 - **What it costs:** only the rolling words are drawn again, about 25 times a second, on a layer of their own over the
   tiles; the page itself is not. A page whose names all fit costs nothing. On a slow tablet, if the page stutters while
   something rolls, switch Rolling text off there.
+- **A card's top bar** (Tessera 0.4.117, since 0.30.0): a long name, and the state under it, stop before the keys at the
+  right (close, and the effects, lamps or library key) and roll by there, as long as Rolling text is on.
+- **A button's name** too long for its key rolls by too (Tessera 0.4.119, since 0.30.0).
 
 ## Icon toggles
 
@@ -149,7 +159,8 @@ An alert always wakes the screen.
 
 The clock on the screensaver has Tessera's faces: Digital, **Glass**, **Classic** and **Bauhaus**, and since 0.29.0
 the faces of Tessera 0.4.117's clock library over the whole glass: **Dots**, **Stack**, **Ring**, **Fan**, **Sun** (the
-day's light from Home Assistant's sun along the edge), **Words** (a word clock, in Dutch on a Dutch tablet), **LCD**,
+day's light from Home Assistant's sun along the edge), **Words** (a word clock, in Dutch on a Dutch tablet; since 0.30.0 its letters fill the glass or card and the corner dots
+for the minutes past the five are gone, as in Tessera 0.4.119), **LCD**,
 **Wandering hour**, **One dot** and **Pride**. The look (dark, light, or following Dark mode), the numbers on Glass, the
 seconds hand and the **Minute hand** (off: the hour hand alone, and no seconds hand; a library face is then drawn for its
 ten minutes) are chosen in Tessera's **Screensaver** card.
@@ -220,8 +231,10 @@ calendars (every view of the tile, the full screen with Up next, Day, Week and M
 power and input in the card, the title, artist and album with the track's bar to drag to another moment, shuffle and repeat, its library behind the key at the top right), favourite tiles (a tap plays or pauses what the favourite holds), locks (a tap locks; a locked one unlocks on a second tap within five seconds, and the card's Unlock and Open door ask for theirs too, "Really open?"; a tile set to lock only never unlocks), robot vacuums (the keys the robot has on its tile, or on a tile two rows high Tessera 0.4.111's calmer tile: a line at the bottom with the robot, its battery, its state and its keys, no Dock key while it is docked, and over it the map, the rooms as round icons, the routines as a list, or the map with the rooms, with how far a run is on the seam between; "By area" beside a map opens the card on its rooms; its card with the map, cleaning by area, routines, and suction and mop, where the cleaning mode now is), template tiles, alarm panels, timers, people, the sun (its rise and set, and the sun's path on a wide tile), weather (the forecast on a wide tile: the days beside the weather now, or on a taller one the week with its temperature through the hours; with Display **Hourly forecast** the coming hours instead; the card with Daily and Hourly, starting on the hours for an hourly tile), the
 clock tile (since 0.29.0 the faces of Tessera 0.4.117's clock library, which use the whole card: Rim, Round dial, Dots,
 Stack, Corner, Ring, Fan, Sun, Words, LCD, Wandering hour, One dot and Pride; and the flip clock), button tiles (Tessera
-0.4.117: a key in its own colour, soft or bold, pure white or black, or neutral, on a deeper foot that sinks under a
-finger, with its icon, name and second line in the middle or to the left or the right, and a photo of its own; a tap and
+0.4.117: a key in its own colour, soft or bold, pure white or black, or neutral, with its icon, name and second line in the
+middle or to the left or the right, and a photo of its own; since 0.30.0 as flat as the cards round it, as Tessera 0.4.119
+draws it: a thin line around it, a half-millimetre edge of its own colour that a finger pushes it into, no shadow, and
+the name's **Text size** (Auto, S, M, L, and XL on a tablet of 7 inches or more); a tap and
 a hold each run something in Home Assistant, go back, home, to standby, the settings or a page, and **Ask first** wants
 a second tap within four seconds, its line saying "Tap again" meanwhile), the energy card (live power from Home Assistant's Energy settings, moving dots or calm lines), the energy history
 (Tessera 0.4.114, since 0.29.0: a tap on the energy card opens it, a circle its own part of it: the house and the grid
@@ -278,14 +291,22 @@ group, or pick its face in the Screensaver card.
 
 | Plugin | Version | What you get |
 |---|---|---|
-| Flip clock | 0.1.0 | A face of the screensaver's clock: hours and minutes on two flip cards, a seconds dot, the date and the outside temperature. Pick it under Face in the Clock's drawer of the Screensaver card. |
+| Flip clock | 0.2.0 | A face of the screensaver's clock on flip cards, with the date and the outside temperature under them. Its options: **Size** (Small, Large or Whole screen), **Style** (Classic, Split-flap, whose halves turn over in two steps at each new minute, or Digits only), **Seconds** (a blinking dot) or **Seconds on a card** (a third card), **Under the clock** (date and temperature, date, or nothing) and **Dim at night** (only soft digits while the tablet's night hours hold). Pick it under Face in the Clock's drawer of the Screensaver card. |
 | Tap sound | 0.2.1 | A soft tick for every tap, a softer one for each step of a dragged slider or a held key, on Android's system volume. Switch it off with **Tap sound** (the screen's settings page, or its switch in Home Assistant). Tessera offers it only to a screen whose board has a speaker, which every board the tablet reports has. |
 | Waste collection | 1.0.7 | A tile with the next collection ("Paper", "Tomorrow"), a card with four weeks of collections (a tap on the tile, or a calendar tile whose tap is set to it), and a top bar item ("Tomorrow: Paper") with **Waste in top bar** and **Waste days ahead**. The top bar reads the calendar of the first Next collection tile of the layout. |
-| Thermo dial | 0.3.1 | A climate tile with the target large, "Now" and the state's icon under it (amber while heating, blue while cooling), and - / mode / + keys; two cells wide and one high, - and + at the sides; one cell wide and two high, - and + at the bottom. A card with a dial to drag; the target goes to Home Assistant when you let go (the keys after 600 ms). |
-| AV wall panel controls | 0.1.1 | Five tiles of keys: transport, D-pad, volume or channel, a number pad and a selector grid. Each key runs the action typed for it in the editor, such as `remote.send_command command=UP`. |
+| Thermo dial | 0.4.0 | A climate tile with the target large, "Now" and the state's icon under it (amber while heating, blue while cooling), and - / mode / + keys; two cells wide and one high, - and + at the sides; one cell wide and two high, - and + at the bottom. A card with a dial to drag; the target goes to Home Assistant when you let go (the keys after 600 ms). The chart key at the card's top right shows the last 24 hours: the temperature and the target as stepped lines, and with the tile's option **Heating signal** (a switch, binary sensor or input boolean that is on while the heating runs) the hours it ran as shaded bands. The chart reads Home Assistant's history and logbook, which Tessera asks you to allow when you update the plugin. |
+| AV wall panel controls | 0.1.2 | Five tiles of keys: transport, D-pad, volume or channel, a number pad and a selector grid. Each key runs the action typed for it in the editor, such as `remote.send_command command=UP`. Eject shows its icon. |
+| Select buttons | 0.1.1 | A key for each option of an input select or a select, up to six, the current one lit; a tap chooses it (a ring until Home Assistant has it). Options: **Show name**, **Show labels**, **Tap twice to switch** (the first tap asks "Tap again"), and an icon for each key over, beside or instead of its words. |
+| Creality | 0.1.1 | A Creality printer through Home Assistant's Creality integration: the tile's entity is its Print Status sensor. The state as a coloured dot with the percent, the file, a bar, the time left and when it is done, the nozzle, bed and chamber temperatures and the layer, each where it fits; a small tile the percent large. A tap opens a card with keys for pause or resume, stop (tap twice) and the light, each where its entity is chosen in the tile's options. |
+| 3D Printer Monitor | 0.2.0 | Any printer whose integration has a status sensor (Bambu Lab, OctoPrint, Moonraker, PrusaLink): pick the status, progress, file, time left, layer and layers, bed, up to four tools and the chamber in the tile's options. The status and percent, a bar, the details, then each temperature over a bar from 0 to 300 °C. The plugin's camera card (a tap on its camera) is not in Tile Screen; put the camera on a tile of its own. |
+| Custom card | 0.9.1 | A tile you put together yourself: the values of up to six sensors picked under **Value 1** to **Value 6** (their shared words head the card; **Traffic lights** turns the card yellow or red while CO2, humidity or a battery is off), or the parts a template sensor's `elements` attribute lists: `value`, `bar`, `text`, `row` (rows make a table), `ring`, and `image` (shown as its mark). Options: **Show the name**, **Values in their colour**, **Values in a row**. A tap opens the parts large on a card. |
 | Bluetooth proxy | 0.2.0 | ESPHome's Bluetooth proxy on the tablet; see **The Bluetooth proxy**. Only on a tablet with Bluetooth LE (Android 4.3 and later). |
-| Screen camera | 0.7.3 | The tablet's camera as a camera in Home Assistant, with **Light level** and **Motion**, and with its part **Video** live video with sound; see **Screen camera**. Only on a tablet with a camera. |
-| Voice assistant | 0.4.0 | Home Assistant's Assist on the tablet: the **Assistant** tile, its top bar item, the popup, and the wake word heard on the tablet itself. Only on a tablet with a microphone; see **The voice assistant**. |
+| Screen camera | 0.7.5 | The tablet's camera as a camera in Home Assistant, with **Light level** and **Motion**, and with its part **Video** live video with sound; see **Screen camera**. A viewer that went away without closing its connection (Home Assistant does that when it gives a stream up) no longer keeps one of the three places: its place comes free when nothing was heard from it for 75 seconds, or its connection took nothing for 15. Only on a tablet with a camera. |
+| Voice assistant | 0.6.0 | Home Assistant's Assist on the tablet: the **Assistant** tile, its top bar item, the popup, the wake word heard on the tablet itself, and timers by voice. At rest the tile shows a microphone in a pale blue disc and how to ask; during a question the disc is blue while it listens and answers and amber while it thinks. While a timer runs, a ring empties around the time left with the timer's name and when it is done beside it, and other timers stand in rows on a larger tile (a badge counts them on a small one); a timer that went off turns the tile blue. Only on a tablet with a microphone; see **The voice assistant**. |
+
+When Tessera's editor offers a plugin update for the tablet, accept it once the tablet runs the Tile Screen version that
+carries it (the table above): the editor then reads the new version from the tablet's hello. Accepting an update the
+app does not carry yet changes nothing on the tablet.
 
 A plugin's tiles use the tablet's permission to perform Home Assistant actions, as every control does.
 
@@ -511,7 +532,7 @@ lock, a light), with pairing.
   Assistant connects again and sees the proxy; it appears in Home Assistant's Bluetooth settings like any ESPHome proxy.
   Add the plugin to the tablet on Tessera's **Plugins** page too if you like (it records it, nothing is built).
 - **Bluetooth status** (the settings page, and a diagnostic sensor in Home Assistant) says *Listening*, *Off*,
-  *Starting*, *Waiting for Home Assistant*, or what stops it: *Bluetooth is off*, *Location is off*.
+  *Starting*, *Waiting for Home Assistant*, or what stops it: *Bluetooth is off*, *Location is off*, *Location isn't allowed for Tile Screen* (allow it under the app's permissions in Android's settings, then restart the app).
 - **Bluetooth** comes on by itself when you turn the proxy on.
 - **Location must be on** (Android 6 and later). Android hears no Bluetooth devices while Location is off, whatever the
   app's permissions; that is Android's rule. On a rooted tablet the app turns Location on itself, in battery saving mode
@@ -787,4 +808,5 @@ The Tessera receiver (`core/Tessera.java`) is a port of `pkg/tessera` from libco
 (github.com/ygelfand/libcountertop) by ygelfand, the author of EchoLocal and LANovo. It follows
 the screen protocol of Tessera by MaxGramser. Both are AGPL-3.0, and so is this app (see
 `LICENSE`). Icons are Material Design Icons by Pictogrammers, under the Pictogrammers Free
-License (see `assets/MDI-LICENSE`).
+License (see `assets/MDI-LICENSE`). The plugins under **Plugins** are redrawn in Java from their authors' MIT-licensed code
+(Screen camera's from its GPL-3.0 code); `NOTICE` names each one and its author.

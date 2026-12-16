@@ -14,14 +14,15 @@ import java.util.Map;
 import app.tilescreen.core.Json;
 
 /**
- * Thermo dial (alexcoscia/tessera-thermo-dial 0.2.0): a tile for a climate entity with the target large and the keys
+ * Thermo dial (alexcoscia/tessera-thermo-dial 0.4.0): a tile for a climate entity with the target large and the keys
  * -, mode and + under it (2x1 or wider), and a card with a dial to drag, as Home Assistant's thermostat card. The ring is
  * amber while heating, blue while cooling and grey when idle or off. A drag sends one climate.set_temperature when the
  * finger lifts; - and + send one 600 ms after the last tap; a target Home Assistant does not report within 5 s goes
- * back to the real one. Range and step are the entity's (min_temp, max_temp, target_temp_step).
+ * back to the real one. Range and step are the entity's (min_temp, max_temp, target_temp_step). The card's chart key
+ * (top right) shows the last 24 hours (ThermoChart), with the option Heating signal as shaded bands.
  */
 final class ThermoDialPlugin extends PluginKit.Plugin {
-    ThermoDialPlugin() { super("thermo_dial", "0.3.1"); }
+    ThermoDialPlugin() { super("thermo_dial", "0.4.0"); }
 
     @Override
     String[] tiles() { return new String[]{"dial"}; }
@@ -246,7 +247,43 @@ final class ThermoDialPlugin extends PluginKit.Plugin {
     void tapTile(String tile, PluginKit.Ctx c) {
         Dial d = dials.get(c.entity);
         if (d != null && unavailable(d)) return;
+        charting = false;
         c.host.openCard(id, "dial", c.entity, c.index);
+    }
+
+    private final ThermoChart chart = new ThermoChart();
+    private boolean charting;
+
+    @Override
+    void onMessage(Map<String, Object> m) { chart.onMessage(m); }
+
+    /** The key in the card's top right corner: a small line chart that opens the chart, or Back on it. */
+    private boolean chartKey(final PluginKit.Ctx c) {
+        float k = Math.max(9 * c.mm, c.fs * 2.4f);
+        RectF key = new RectF(c.box.right - k, c.box.top, c.box.right, c.box.top + k);
+        c.fill.setColor(c.raised);
+        c.c.drawRoundRect(key, k * 0.25f, k * 0.25f, c.fill);
+        if (charting) {
+            c.icon("arrow-left", key.centerX(), key.centerY() + k * 0.18f, k * 0.5f, c.ink);
+        } else {
+            android.graphics.Path p = new android.graphics.Path();
+            float l = key.left + k * 0.25f, r = key.right - k * 0.25f, t = key.top + k * 0.3f, b = key.bottom - k * 0.3f;
+            p.moveTo(l, b);
+            p.lineTo(l + (r - l) * 0.35f, t + (b - t) * 0.45f);
+            p.lineTo(l + (r - l) * 0.6f, t + (b - t) * 0.7f);
+            p.lineTo(r, t);
+            c.line.setColor(c.ink);
+            c.line.setStrokeWidth(Math.max(2, c.u * 0.5f));
+            c.line.setStrokeJoin(Paint.Join.ROUND);
+            c.c.drawPath(p, c.line);
+        }
+        c.host.tap(key, new Runnable() {
+            public void run() {
+                charting = !charting;
+                if (charting) chart.load(c, c.entity, c.option("heating", ""));
+            }
+        });
+        return charting;
     }
 
     // ---- the card: the dial ----
@@ -257,6 +294,12 @@ final class ThermoDialPlugin extends PluginKit.Plugin {
     @Override
     boolean drawCard(String card, final PluginKit.Ctx c) {
         if (!card.equals("dial")) return false;
+        if (charting) {
+            chartKey(c);
+            float k = Math.max(9 * c.mm, c.fs * 2.4f);
+            chart.draw(c, c.box, c.box.right - k - c.u, k);
+            return true;
+        }
         final Dial d = read(c);
         final boolean off = unavailable(d);
         RectF b = c.box;
@@ -311,6 +354,7 @@ final class ThermoDialPlugin extends PluginKit.Plugin {
                 c.host.redraw(0);
             }
         });
+        chartKey(c);
         return true;
     }
 }

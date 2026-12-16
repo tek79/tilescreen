@@ -811,6 +811,9 @@ public final class ScreenSettings {
         return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
     }
 
+    /** Whether the night levels hold now (Night mode on and the hours between Night starts and Night ends). */
+    public boolean nightNow() { return night(minuteOfDay()); }
+
     private boolean night(int minute) {
         if (nightEnabled == 0 || nightStart == nightEnd) return false;
         return nightStart < nightEnd ? minute >= nightStart && minute < nightEnd : minute >= nightStart || minute < nightEnd;

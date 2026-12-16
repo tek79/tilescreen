@@ -65,7 +65,7 @@ then laid out in one place.
 | | Samsung Galaxy Tab E (SM-T560NU, 2015) running LineageOS 20, rooted with Magisk. |
 | | Asus ZenPad 8.0 (Z380M) running Android 7.0. |
 | | Asus ZenPad 8 S (Z580C) running Android 6.0.1. |
-| | Grandstream GXV3275 running Android 4.2.2. |                                               
+| | Grandstream GXV3275 running Android 4.2.2. |
 | **Should work on** | Most Android tablets and phones. Landscape is the default; portrait is supported. |
 | **Memory** | Designed for 1 GB of RAM and less. |
 | **Home Assistant** | Any recent version with the ESPHome integration. |
@@ -129,10 +129,15 @@ The microphone needs no root.
 | Storage (Android 4.3 and older only) | To export and import the settings in the Download folder, where Android has no file picker yet. |
 | Location (approximate and precise) | Android lets an app hear Bluetooth devices only with a location permission, since they can reveal where you are. The app never reads the tablet's location. |
 
-Android grants these when the app is installed (it doesn't ask at run time). On Android 6 and later you can still turn
-the microphone or the camera off in Android's settings for the app; Talk, calls and the assistant then hear silence,
-and the camera gives no pictures. Android 6 and later
-also need **Location** switched on for any app to hear Bluetooth devices (the guide's *The Bluetooth proxy*).
+On Android 5.1 and older, Android grants these when the app is installed. On Android 6 and later (since 0.30.1, which
+targets Android 7.0 so that Android 14 and 15 install it), the app asks once, when it first opens after an install or
+update, for the ones the tablet's hardware calls for: the microphone, the camera, and location for the Bluetooth proxy.
+Whatever isn't allowed stays off: Talk, calls and the assistant aren't offered without the microphone, Screen camera
+without the camera, and the proxy hears nothing without location. Allow it later in Android's Settings -> Apps -> Tile
+Screen -> Permissions, then restart the app (or from a computer: `adb shell pm grant app.tilescreen
+android.permission.RECORD_AUDIO`, likewise `CAMERA` and `ACCESS_FINE_LOCATION`). Permissions a tablet had before
+0.30.1 stay as they were. Android 6 and later also need **Location** switched on for any app to hear Bluetooth devices
+(the guide's *The Bluetooth proxy*).
 
 **The microphone is shared.** Android before version 10 lets only one recording use the microphone at a time. With the
 voice assistant's **Wake word** on, Tile Screen holds the microphone the whole time its tiles are on the glass (or under

@@ -62,7 +62,7 @@ public final class Tessera {
      * Tessera's add-on records a plugin added in its editor as active for a screen it has no firmware profile of, and
      * reads from this list whether the screen runs it. Set by the drawing side at start.
      */
-    public static final String PLUGIN_API = "0.24";
+    public static final String PLUGIN_API = "0.29";
     public static volatile List<Map<String, Object>> plugins = new ArrayList<Map<String, Object>>();
 
     /** A plugin's answer from the app (op `plugin`, tessera::send's reply): the plugin's id and the message. */

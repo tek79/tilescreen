@@ -56,6 +56,9 @@ final class PluginKit {
     static final class Ctx {
         Canvas c;
         RectF box;
+        /** The whole tile (or card) and its corners: for a plugin that colours its card, as Tessera's set_card_color. */
+        RectF whole;
+        float radius;
         Tessera.Tile tile;
         int index = -1;
         String entity = "";
@@ -191,11 +194,15 @@ final class PluginKit {
             all.add(new WastePlugin());
             all.add(new ThermoDialPlugin());
             all.add(new AvPanelPlugin());
+            all.add(new SelectButtonsPlugin());
+            all.add(new CrealityPlugin());
+            all.add(new PrinterMonitorPlugin());
+            all.add(new CustomCardPlugin());
             all.add(new VoiceAssistPlugin());
             // Bluetooth proxy (bt_proxy 0.2.0): no tiles, the proxy itself (core/BleProxy) on a tablet with Bluetooth LE.
             all.add(new Plugin("bt_proxy", "0.2.0") {});
-            // Screen camera (screen_camera 0.7.3): no tiles, the tablet's camera (ScreenCamera) as the device's Camera.
-            all.add(new Plugin("screen_camera", "0.7.3") {});
+            // Screen camera (screen_camera 0.7.5): no tiles, the tablet's camera (ScreenCamera) as the device's Camera.
+            all.add(new Plugin("screen_camera", "0.7.5") {});
             List<Map<String, Object>> hello = new ArrayList<Map<String, Object>>();
             for (Plugin p : all) hello.add(p.hello());
             Tessera.plugins = hello;

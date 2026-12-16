@@ -124,6 +124,18 @@ Thermo dial (https://github.com/alexcoscia/tessera-thermo-dial, as listed in Tes
 AV wall panel controls (https://github.com/MrEcosse/Tessera-Plugin-AV-Wall-Panel-Controls)
   Copyright (c) 2026 MrEcosse. MIT License.
 
+Select buttons (https://github.com/woldhek/tessera-plugin-select-buttons)
+  Copyright (c) 2026 Anton Woldhek. MIT License.
+
+Creality (https://github.com/willobarboza/plugins_tessera, plugins/creality)
+  Copyright (c) 2026 Will Barboza. MIT License.
+
+3D Printer Monitor (https://github.com/Jabbada-x/tessera-printer-monitor)
+  Copyright (c) 2026 Jabbada-x. MIT License.
+
+Custom card (https://github.com/StofLE/tessera-plugin-custom-card)
+  Copyright (c) 2026 StofLE. MIT License.
+
 Each is redrawn in Java from the plugin's C++ (its layout, rules and words); the MIT licences' notices apply to those
 parts.
 

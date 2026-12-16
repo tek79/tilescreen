@@ -21,7 +21,7 @@ import app.tilescreen.core.Json;
  * than half again its height.
  */
 final class AvPanelPlugin extends PluginKit.Plugin {
-    AvPanelPlugin() { super("av_wall_panel_controls", "0.1.1"); }
+    AvPanelPlugin() { super("av_wall_panel_controls", "0.1.2"); }
 
     @Override
     String[] tiles() { return new String[]{"transport", "dpad", "volume", "numpad", "grid"}; }
@@ -150,7 +150,7 @@ final class AvPanelPlugin extends PluginKit.Plugin {
     // ---- transport: one row of media keys, wrapping on a narrow tile ----
 
     private static final String[][] TRANSPORT = {{"previous", "skip-previous"}, {"stop", "stop"}, {"play", "play"},
-            {"pause", "pause"}, {"play_pause", "play-pause"}, {"next", "skip-next"}, {"eject", null}};
+            {"pause", "pause"}, {"play_pause", "play-pause"}, {"next", "skip-next"}, {"eject", "eject"}};
 
     private void transport(final PluginKit.Ctx c) {
         List<String[]> keys = new ArrayList<String[]>();

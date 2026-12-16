@@ -181,6 +181,29 @@ public final class TileView extends View {
      * A tile's name or second line at (x, y) in `width`: drawn cut with "…", or, where it is too long and may roll
      * (Rolling text on, the tile's own switch not off, nothing over the page), handed to the roll layer instead.
      */
+    /**
+     * A line in the paint's look that rolls by where it is longer than `width` (a card's top bar; Rolling text on):
+     * still for two seconds at its start, then along at a steady pace with a gap before it comes round again.
+     */
+    private void marquee(Canvas c, String s, float x, float baseline, float width) {
+        if (s == null || s.isEmpty() || width <= 0) return;
+        float tw = text.measureText(s);
+        if (tw <= width || !app.screen().screenSettings.rollingText()) {
+            c.drawText(fit(s, width), x, baseline, text);
+            return;
+        }
+        float gap = Math.max(width * 0.25f, 12 * u), loop = tw + gap, speed = 9 * u;  // a pace of about nine units a second
+        long hold = 2000, period = hold + (long) (loop / speed * 1000);
+        long at = SystemClock.uptimeMillis() % period;
+        float off = at < hold ? 0 : (at - hold) / 1000f * speed;
+        c.save();
+        c.clipRect(x, baseline - text.getTextSize() * 1.2f, x + width, baseline + text.getTextSize() * 0.4f);
+        c.drawText(s, x - off, baseline, text);
+        if (off > 0) c.drawText(s, x - off + loop, baseline, text);
+        c.restore();
+        postInvalidateDelayed(at < hold ? hold - at : 40);
+    }
+
     private void line(Canvas c, Tessera.Tile t, boolean name, String s, float x, float y, float width) {
         if (s == null || s.isEmpty() || width <= 0) return;
         if (rollsHere && text.measureText(s) > width && !"off".equals(Json.str(t.options, name ? "name_scroll" : "sub_scroll"))) {
@@ -2928,14 +2951,23 @@ public final class TileView extends View {
         c.drawText(backKey ? Icons.glyph(VacuumCard.ICON_BACK) : Icons.forTile(getContext(), t), r.left + pad + ic / 2, r.top + pad + ic * 0.7f, glyphs);
         float tx = r.left + pad * 1.5f + ic;
         boolean vacuumView = t.domain().equals("vacuum") && vacuum().view != VacuumCard.MAIN && cardTile == cardViewTile;
+        // The name and the state under it stop before the keys at the right and roll by where they are longer (Tessera
+        // 0.4.117): the close key, and the sparkles, lamps or library key where the card has one.
+        float keysLeft = r.right - pad - ic - u;
+        boolean fxKey = t.domain().equals("light") && effectsOffered(t) && cardView.isEmpty();
+        boolean lampsKey = t.domain().equals("light") && Json.arr(t.extra.get("lamps")) != null && cardView.isEmpty();
+        boolean libKey = t.domain().equals("media_player") && Json.integer(t.extra, "lb") != null && cardView.isEmpty();
+        if (lampsKey) keysLeft = r.right - pad - (fxKey ? 30 : 17) * u - 5 * u;
+        else if (fxKey || libKey) keysLeft = r.right - pad - 17 * u - 5 * u;
+        float room = keysLeft - 2 * u - tx;
         text.setTypeface(medium);
         text.setTextSize(fs * 1.2f);
         text.setColor(Style.TEXT);
-        c.drawText(fit(vacuumView ? vacuum().viewTitle() : t.name, r.right - tx - 22 * u), tx, r.top + pad + ic * 0.45f, text);
+        marquee(c, vacuumView ? vacuum().viewTitle() : t.name, tx, r.top + pad + ic * 0.45f, room);
         text.setTypeface(regular);
         text.setTextSize(fs * 0.9f);
         text.setColor(Style.DIM);
-        c.drawText(fit(vacuumView ? t.name : Style.stateLine(t), r.right - tx - 22 * u), tx, r.top + pad + ic * 0.9f, text);
+        marquee(c, vacuumView ? t.name : Style.stateLine(t), tx, r.top + pad + ic * 0.9f, room);
         if (vacuumView) {
             // A view of the vacuum card: the round key at the left goes back to the card, as Tessera's back key does.
             Hit back = new Hit(new RectF(r.left, r.top, tx, r.top + pad * 2 + ic));
@@ -3507,6 +3539,8 @@ public final class TileView extends View {
         final PluginKit.Plugin p = pk == null ? null : PluginKit.of(pk[0]);
         RectF box = new RectF(r.left + pad, r.top + pad * 0.8f, r.right - pad, r.bottom - pad * 0.8f);
         final PluginKit.Ctx k = pluginCtx(c, index, t, box, fs, fg, dim, accent, pastel != 0);
+        k.whole = r;
+        k.radius = 2.4f * u;
         final String tileId = pk == null ? "" : pk[1];
         hit.hold = null;
         if (p != null && !"none".equals(t.tap)) {
@@ -6166,6 +6200,18 @@ public final class TileView extends View {
         String line = ask ? Lang.word("tile.tap_again", "Tap again") : chosenLine(t);
         RectF in = new RectF(face.left + pad, face.top + pad * 0.6f, face.right - pad, face.bottom - pad * 0.6f);
         String glyph = t.icon == null || t.icon.isEmpty() ? null : Icons.forTile(getContext(), t);
+        // The Text size's steps (0.4.119): the tile name's, the headline, the large value, and on a glass of 7 inches or
+        // more the large title.
+        float inches = (float) Math.hypot(getWidth(), getHeight()) / mm() / 25.4f;
+        buttons.size = b.size;
+        buttons.steps = new float[]{fs, 4.6f * u, fs * 2.2f, inches >= 6.9f ? fs * 3.0f : 0};
+        buttons.roller = new ButtonTile.Roller() {
+            public boolean roll(String s, float x, float baseline, float width) {
+                if (!rollsHere) return false;
+                line(c, t, true, s, x, baseline, width);
+                return true;
+            }
+        };
         buttons.words(c, in, b.align, glyph, t.name, line, k, text, glyphs, medium, regular, fs, fs * 0.86f, fs * 1.7f,
                 Math.min(in.height() * 0.6f, fs * 3.6f), tall, 4.6f * u, px);
         hit.button = index;

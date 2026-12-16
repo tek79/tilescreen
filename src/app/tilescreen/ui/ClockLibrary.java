@@ -60,7 +60,7 @@ public final class ClockLibrary {
     // What one draw works with: a millimetre and a design pixel of glass, the room, the font sizes and the clock's settings.
     private float mm, unit;
     private float W, H, pad, radius;
-    private float label, control, small, watchValue, watch;
+    private float label, control, small, watchValue, watch, largeTitle;
     private boolean clock24;
 
     ClockLibrary() {
@@ -79,7 +79,7 @@ public final class ClockLibrary {
         this.unit = mm / 6.3f;
         this.W = w; this.H = h; this.pad = roomPad; this.radius = roomRadius;
         this.clock24 = clock24;
-        label = fs; small = fs * 0.86f; control = fs * 1.08f; watchValue = fs * 1.5f; watch = fs * 1.95f;
+        label = fs; small = fs * 0.86f; control = fs * 1.08f; watchValue = fs * 1.5f; watch = fs * 1.95f; largeTitle = fs * 2.6f;
         c.save();
         c.translate(x, y);
         // Nothing past the room: a face's field (the fan) reaches beyond it, and the card's corners are round. A rounded
@@ -594,11 +594,14 @@ public final class ClockLibrary {
             on.add(EN_HOURS[next]);
             spoken = EN_LEAD[five] + (five != 0 ? " " : "") + EN_WORDS[next] + (five != 0 ? "" : " o'clock");
         }
-        float dr = Math.max(px(2), Math.min(w, h) * 0.012f), margin = dr * 5;
-        float cell = Math.min((w - 2 * margin) / 11, (h - 2 * margin) / 10);
-        // The letters as large as the cell takes them, up to the value step (the firmware's largest letter step for it).
-        float lf = Math.min(watchValue, Math.min(cell * 0.8f / 0.71f, cell * 0.92f / Math.max(0.01f, width("W", 1, medium))));
-        if (lf < small * 0.75f) lf = 0;
+        // The grid fills the room (Tessera 0.4.119): a square one to its edges, a long one as far as a cell stays within a
+        // third of square, in the middle; its letters the largest text step a cell takes. No dots in the corners any more.
+        float cw = w / 11, ch = h / 10;
+        cw = Math.min(cw, ch * 4 / 3f);
+        ch = Math.min(ch, cw * 4 / 3f);
+        float lf = 0;
+        for (float g : new float[]{largeTitle, watch, watchValue, control, label})
+            if (width("W", g, medium) <= cw * 0.92f && g * 0.71f <= ch * 0.8f) { lf = g; break; }
         int off = mix(k.ink, k.ground, k.dark ? 45 : 32);
         if (lf == 0) {
             // Too small for the grid: the words alone, as large as the room takes them, on two lines.
@@ -611,17 +614,14 @@ public final class ClockLibrary {
             wordsAt(c, b, x0, y + lineH(pf), w, pf, k.ink, medium, Paint.Align.LEFT);
             return;
         }
-        float gx = x0 + (w - 11 * cell) / 2, gy = y0 + (h - 10 * cell) / 2;
+        float gx = x0 + (w - 11 * cw) / 2, gy = y0 + (h - 10 * ch) / 2;
         for (int r = 0; r < 10; r++)
             for (int i = 0; i < 11; i++) {
                 boolean lit = false;
                 for (int[] l : on) lit = lit || (l[0] == r && i >= l[1] && i <= l[2]);
-                wordsAt(c, String.valueOf(grid[r].charAt(i)), gx + i * cell, gy + r * cell + (cell - lineH(lf)) / 2, cell, lf, lit ? k.ink : off,
+                wordsAt(c, String.valueOf(grid[r].charAt(i)), gx + i * cw, gy + r * ch + (ch - lineH(lf)) / 2, cw, lf, lit ? k.ink : off,
                         medium, Paint.Align.CENTER);
             }
-        float in = dr * 2.5f;
-        float[][] pts = {{x0 + in, y0 + in}, {x0 + w - in, y0 + in}, {x0 + w - in, y0 + h - in}, {x0 + in, y0 + h - in}};
-        for (int i = 0; i < 4; i++) dot(c, pts[i][0], pts[i][1], dr, i < now.get(Calendar.MINUTE) % 5 ? k.accent : off);
     }
 
     // ---- LCD: grey-green seven-segment digits and the faint segments they leave unlit, and the day above them.
