@@ -1,5 +1,6 @@
 package app.tilescreen.ui;
 
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.os.Handler;
@@ -13,15 +14,24 @@ import java.util.Map;
 import app.tilescreen.core.Json;
 
 /**
- * Universal Remote plugin: 3-row Android TV + Kodi layout styled after Home Assistant's
- * universal-remote-card with borderless large icons, deep-dark clean touchpad,
- * muted blooming press ripples, continuous-repeat swipe, and configurable hold actions.
+ * Universal Remote plugin:
+ * - "remote": 3-row Android TV + Kodi layout with borderless large icons, deep-dark clean touchpad,
+ *   muted blooming press ripples, continuous-repeat swipe, and configurable hold actions.
+ * - "ir_bar": Compact 1-row IR control strip (Soundbar popup, TV Power 1-tap, TV Controls popup)
+ *   using HAIR button.press entities with customizable entity IDs and MDI icons.
  */
 final class UniversalRemotePlugin extends PluginKit.Plugin {
-    UniversalRemotePlugin() { super("universal_remote", "0.2.0"); }
+    UniversalRemotePlugin() { super("universal_remote", "0.3.0"); }
 
     @Override
-    String[] tiles() { return new String[]{"remote"}; }
+    String[] tiles() { return new String[]{"remote", "ir_bar"}; }
+
+    @Override
+    String cardTitle(String card) {
+        if ("soundbar_card".equals(card)) return "Soundbar";
+        if ("tv_card".equals(card)) return "TV Controls";
+        return "";
+    }
 
     private static final int PAD_DARK = 0xFF101114;
 
@@ -52,11 +62,8 @@ final class UniversalRemotePlugin extends PluginKit.Plugin {
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    /** Lit keys: blue on success, red on failure. */
     private final Map<String, long[]> flashes = new HashMap<String, long[]>();
-    /** Active blooming and hold states per key. */
     private final Map<String, BloomState> blooms = new HashMap<String, BloomState>();
-    /** Active touchpad drag state per tile index. */
     private final Map<Integer, PadState> pads = new HashMap<Integer, PadState>();
 
     private boolean sendRemoteKey(PluginKit.Ctx c, String remoteId, String key, String flashId) {
@@ -64,6 +71,12 @@ final class UniversalRemotePlugin extends PluginKit.Plugin {
         data.put("entity_id", remoteId);
         data.put("command", key);
         return dispatch(c, "remote.send_command", data, flashId);
+    }
+
+    private boolean pressButton(PluginKit.Ctx c, String entityId, String flashId) {
+        Map<String, String> data = new LinkedHashMap<String, String>();
+        data.put("entity_id", entityId);
+        return dispatch(c, "button.press", data, flashId);
     }
 
     private boolean sendMediaPlayer(PluginKit.Ctx c, String service, String mediaPlayerId,
@@ -120,14 +133,12 @@ final class UniversalRemotePlugin extends PluginKit.Plugin {
         final String stateKey = c.index + ":" + flashId;
         float rad = Math.min(r.width(), r.height()) * 0.28f;
 
-        // Borderless at rest (matching Home Assistant); only draw pill fill when active/flashing
         int ground = activeGround(c, flashId, on);
         if (ground != 0) {
             c.fill.setColor(ground);
             c.c.drawRoundRect(r, rad, rad, c.fill);
         }
 
-        // Render animated blooming press effect
         BloomState b = blooms.get(stateKey);
         if (b != null) {
             long now = SystemClock.uptimeMillis();
@@ -224,10 +235,41 @@ final class UniversalRemotePlugin extends PluginKit.Plugin {
         });
     }
 
+    // ---- Shared IR option helpers (edit defaults on lines 249-269) ----
+
+    private static String sbPowerBtn(PluginKit.Ctx c)    { return c.option("sb_power_btn", "button.lg_eclair_power_on"); }
+    private static String sbBassDownBtn(PluginKit.Ctx c) { return c.option("sb_bass_down_btn", "button.lg_eclair_bass_down"); }
+    private static String sbBassUpBtn(PluginKit.Ctx c)   { return c.option("sb_bass_up_btn", "button.lg_eclair_bass_up"); }
+    private static String tvPowerBtn(PluginKit.Ctx c)    { return c.option("tv_power_btn", "button.lg_living_room_tv_power_on"); }
+    private static String tvSourceBtn(PluginKit.Ctx c)   { return c.option("tv_source_btn", "button.lg_living_room_tv_source_input"); }
+    private static String tvLeftBtn(PluginKit.Ctx c)     { return c.option("tv_left_btn", "button.lg_living_room_tv_left"); }
+    private static String tvSelectBtn(PluginKit.Ctx c)   { return c.option("tv_select_btn", "button.lg_living_room_tv_select"); }
+    private static String tvRightBtn(PluginKit.Ctx c)    { return c.option("tv_right_btn", "button.lg_living_room_tv_right"); }
+
+    private static String sbTriggerIcon(PluginKit.Ctx c) { return c.option("sb_trigger_icon", "speaker"); }
+    private static String tvPowerIcon(PluginKit.Ctx c)   { return c.option("tv_power_icon", "television"); }
+    private static String tvTriggerIcon(PluginKit.Ctx c) { return c.option("tv_trigger_icon", "video-input-hdmi"); }
+    private static String sbPowerIcon(PluginKit.Ctx c)   { return c.option("sb_power_icon", "power"); }
+    private static String sbBassDownIcon(PluginKit.Ctx c){ return c.option("sb_bass_down_icon", "minus"); }
+    private static String sbBassUpIcon(PluginKit.Ctx c)  { return c.option("sb_bass_up_icon", "plus"); }
+    private static String tvCardPowerIcon(PluginKit.Ctx c){ return c.option("tv_card_power_icon", "power"); }
+    private static String tvSourceIcon(PluginKit.Ctx c)  { return c.option("tv_source_icon", "video-input-hdmi"); }
+    private static String tvLeftIcon(PluginKit.Ctx c)    { return c.option("tv_left_icon", "chevron-left"); }
+    private static String tvSelectIcon(PluginKit.Ctx c)  { return c.option("tv_select_icon", "checkbox-blank-circle-outline"); }
+    private static String tvRightIcon(PluginKit.Ctx c)   { return c.option("tv_right_icon", "chevron-right"); }
+
     @Override
     boolean drawTile(String tile, final PluginKit.Ctx c) {
-        if (!tile.equals("remote")) return false;
+        if ("remote".equals(tile)) {
+            return drawRemoteTile(c);
+        }
+        if ("ir_bar".equals(tile)) {
+            return drawIrBarTile(c);
+        }
+        return false;
+    }
 
+    private boolean drawRemoteTile(final PluginKit.Ctx c) {
         final String remoteId = c.option("remote_id", "remote.living_room_tv");
         final String defaultMp = c.entity != null && c.entity.startsWith("media_player.")
                 ? c.entity : "media_player.living_room_tv_remote";
@@ -241,7 +283,6 @@ final class UniversalRemotePlugin extends PluginKit.Plugin {
         final long launchKodiHoldMs = (long) Math.max(500.0, c.number("launch_kodi_hold_ms", 10000.0));
         final long kodiMenuHoldMs = (long) Math.max(100.0, c.number("kodi_menu_hold_ms", 300.0));
 
-        // Read live playback and mute state from the tile's media_player entity
         String state = c.data().get("state") instanceof String ? (String) c.data().get("state") : "";
         Map<String, Object> attrs = Json.obj(c.data().get("attributes"));
         final boolean isMuted = attrs != null && Boolean.TRUE.equals(attrs.get("is_volume_muted"));
@@ -366,12 +407,93 @@ final class UniversalRemotePlugin extends PluginKit.Plugin {
         return true;
     }
 
-private void drawTouchpad(final PluginKit.Ctx c, final RectF r, final String remoteId, final String adbEntity) {
+    private boolean drawIrBarTile(final PluginKit.Ctx c) {
+        RectF b = c.box;
+        float gap = Math.max(c.u * 0.8f, 1.2f * c.mm);
+        float colW = (b.width() - 2 * gap) / 3f;
+        float iconScale = 0.72f;
+
+        drawButton(c, cell(b.left, b.top, colW, b.height(), 0, gap), sbTriggerIcon(c), "ir_sb_trigger", false, iconScale,
+                new Runnable() {
+                    public void run() {
+                        c.host.openCard("universal_remote", "soundbar_card", c.entity, c.index);
+                    }
+                }, null, 0);
+
+        drawButton(c, cell(b.left, b.top, colW, b.height(), 1, gap), tvPowerIcon(c), "ir_tv_power", false, iconScale,
+                new Runnable() {
+                    public void run() {
+                        pressButton(c, tvPowerBtn(c), "ir_tv_power");
+                    }
+                }, null, 0);
+
+        drawButton(c, cell(b.left, b.top, colW, b.height(), 2, gap), tvTriggerIcon(c), "ir_tv_trigger", false, iconScale,
+                new Runnable() {
+                    public void run() {
+                        c.host.openCard("universal_remote", "tv_card", c.entity, c.index);
+                    }
+                }, null, 0);
+
+        return true;
+    }
+
+    @Override
+    boolean drawCard(String card, final PluginKit.Ctx c) {
+        if ("soundbar_card".equals(card)) {
+            drawCardRow(c,
+                    new String[]{sbPowerIcon(c), sbBassDownIcon(c), sbBassUpIcon(c)},
+                    new String[]{"Power", "Bass -", "Bass +"},
+                    new String[]{"card_sb_power", "card_sb_bass_down", "card_sb_bass_up"},
+                    new Runnable[]{
+                            new Runnable() { public void run() { pressButton(c, sbPowerBtn(c), "card_sb_power"); } },
+                            new Runnable() { public void run() { pressButton(c, sbBassDownBtn(c), "card_sb_bass_down"); } },
+                            new Runnable() { public void run() { pressButton(c, sbBassUpBtn(c), "card_sb_bass_up"); } }
+                    });
+            return true;
+        }
+
+        if ("tv_card".equals(card)) {
+            drawCardRow(c,
+                    new String[]{tvCardPowerIcon(c), tvSourceIcon(c), tvLeftIcon(c), tvSelectIcon(c), tvRightIcon(c)},
+                    new String[]{"Power", "Source", "Left", "Select", "Right"},
+                    new String[]{"card_tv_power", "card_tv_source", "card_tv_left", "card_tv_select", "card_tv_right"},
+                    new Runnable[]{
+                            new Runnable() { public void run() { pressButton(c, tvPowerBtn(c), "card_tv_power"); } },
+                            new Runnable() { public void run() { pressButton(c, tvSourceBtn(c), "card_tv_source"); } },
+                            new Runnable() { public void run() { pressButton(c, tvLeftBtn(c), "card_tv_left"); } },
+                            new Runnable() { public void run() { pressButton(c, tvSelectBtn(c), "card_tv_select"); } },
+                            new Runnable() { public void run() { pressButton(c, tvRightBtn(c), "card_tv_right"); } }
+                    });
+            return true;
+        }
+
+        return false;
+    }
+
+    private void drawCardRow(PluginKit.Ctx c, String[] icons, String[] labels, String[] flashIds, Runnable[] actions) {
+        RectF b = c.box;
+        int count = icons.length;
+        float gap = Math.max(c.u, 1.8f * c.mm);
+        float labelSize = Math.min(c.fs * 0.85f, 3.2f * c.mm);
+        float labelSpace = labelSize * 1.6f;
+
+        float btnW = (b.width() - (count - 1) * gap) / count;
+        float btnH = Math.min(b.height() - labelSpace - gap, btnW * 1.15f);
+        float totalH = btnH + labelSpace;
+        float top = b.centerY() - totalH / 2f;
+
+        for (int i = 0; i < count; i++) {
+            RectF r = cell(b.left, top, btnW, btnH, i, gap);
+            drawButton(c, r, icons[i], flashIds[i], false, 0.62f, actions[i], null, 0);
+            c.words(labels[i], r.centerX(), r.bottom + labelSize * 1.25f, labelSize, c.dim, c.regular, Paint.Align.CENTER);
+        }
+    }
+
+    private void drawTouchpad(final PluginKit.Ctx c, final RectF r, final String remoteId, final String adbEntity) {
         c.fill.setColor(padGround(c, "pad"));
         float rad = Math.min(r.width(), r.height()) * 0.12f;
         c.c.drawRoundRect(r, rad, rad, c.fill);
 
-        // Render animated blooming press effect radiating from center
         PadState activePad = pads.get(c.index);
         if (activePad != null && !activePad.moved && activePad.holdDurationMs > 0
                 && (activePad.active || activePad.releaseMs > 0)) {
@@ -461,7 +583,6 @@ private void drawTouchpad(final PluginKit.Ctx c, final RectF r, final String rem
                     float dy = y - st.anchorY;
                     float dist = (float) Math.hypot(dx, dy);
 
-                    // Any clear drag past tapSlop cancels hold and prevents accidental DPAD_CENTER on lift
                     if (!st.moved && dist >= tapSlop) {
                         st.moved = true;
                         if (st.holdTimer != null) {
@@ -490,7 +611,6 @@ private void drawTouchpad(final PluginKit.Ctx c, final RectF r, final String rem
                             st.lastStepMs = now;
                         }
 
-                        // Keep repeating the active direction while finger stays held down
                         final PadState current = st;
                         if (current.repeatTimer != null) {
                             handler.removeCallbacks(current.repeatTimer);
