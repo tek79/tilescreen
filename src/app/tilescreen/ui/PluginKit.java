@@ -194,6 +194,8 @@ final class PluginKit {
             all.add(new WastePlugin());
             all.add(new ThermoDialPlugin());
             all.add(new AvPanelPlugin());
+            // https://github.com/tesla-srt/Tessera-Plugin-Universal-Remote
+            all.add(new UniversalRemotePlugin());
             all.add(new SelectButtonsPlugin());
             all.add(new CrealityPlugin());
             all.add(new PrinterMonitorPlugin());
